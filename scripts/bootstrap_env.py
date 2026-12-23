@@ -18,6 +18,9 @@ if not env_path.exists():
             f"{database_password}@localhost:5432/dubflow"
         ),
         "REDIS_URL=redis://localhost:6379/0",
+        "CELERY_TASK_SOFT_TIME_LIMIT=300",
+        "CELERY_TASK_TIME_LIMIT=330",
+        "CELERY_REDIS_VISIBILITY_TIMEOUT=360",
         "S3_ENDPOINT_URL=http://localhost:3900",
         "S3_REGION=garage",
         "S3_BUCKET=dubflow-dev",

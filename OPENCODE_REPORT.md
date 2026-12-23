@@ -7,6 +7,8 @@
 | H-01 | 1 | ACCEPTED | ACCEPTED | Исправлен CI (генерация `.env` через `scripts/bootstrap_env.py`), синхронизированы README/PROGRESS, добавлены swap-паттерны в `.gitignore`; clean-snapshot `make test` прошёл, commit не создан. |
 | H-02 | 1 | ACCEPTED | ACCEPTED | Ruff I001 (3 fixed) и format выполнены; E501 в `test_database_schema.py` устранён переносом строки без изменения SQL; целевой `ruff check` — All checks passed. |
 | H-03 | 1 | ACCEPTED | ACCEPTED | Полный `make test` из корня прошёл: Ruff, pytest 8 passed, Vitest 1 passed, Biome, TypeScript, Next build. Коммит не создавался. |
+| H-04 | 1 | ACCEPTED | ACCEPTED | T0.2: Ruff I001 (1 fixed), format (`2 files reformatted, 2 files left unchanged`), целевой `ruff check` — All checks passed; поведение не менялось. |
+| H-05 | 1 | ACCEPTED | ACCEPTED | Полный `make test` из корня прошёл: Ruff, pytest 16 passed (1 warning Starlette), Vitest 1 passed, Biome, TypeScript, Next build. Коммит не создавался. |
 
 ## Детальный блок
 
@@ -107,6 +109,52 @@
   ```
 - **Проверка старых тестов:** существующие тесты не изменялись и не удалялись; все 8 pytest-тестов и frontend toolchain test прошли.
 
+### H-04, rev 1
+
+- **status:** ACCEPTED
+- **review:** ACCEPTED
+- **Логи выполнения:**
+  1. Сортировка импортов (workdir `py-backend`):
+     - команда: `uv run --locked ruff check --select I --fix app/celery_app.py app/main.py tests/test_celery_config.py tests/integration/test_storage_service.py`
+     - exit code: `0`
+     - вывод: `Found 1 error (1 fixed, 0 remaining).`
+  2. Форматирование:
+     - команда: `uv run --locked ruff format app/celery_app.py app/main.py tests/test_celery_config.py tests/integration/test_storage_service.py`
+     - exit code: `0`
+     - вывод: `2 files reformatted, 2 files left unchanged`
+  3. Финальная проверка:
+     - команда: `uv run --locked ruff check app/celery_app.py app/main.py tests/test_celery_config.py tests/integration/test_storage_service.py`
+     - exit code: `0`
+     - вывод: `All checks passed!`
+- **Чем завершилось:** импорт-сортировка и форматирование применены, целевой Ruff проходит; поведение не менялось, логика не редактировалась.
+- **Файлы (`git status --short --untracked-files=all`):**
+  ```text
+  ?? py-backend/app/celery_app.py
+  ?? py-backend/app/main.py
+  ?? py-backend/tests/integration/test_storage_service.py
+  ?? py-backend/tests/test_celery_config.py
+  ```
+- **Проверка старых тестов:** существующие тесты не изменялись и не удалялись; файлы T0.2 обработаны только Ruff import sorting/formatting.
+
+### H-05, rev 1
+
+- **status:** ACCEPTED
+- **review:** ACCEPTED
+- **Логи выполнения:**
+  1. Полный прогон из корня:
+     - команда: `make test`
+     - exit code: `0`
+     - ключевой вывод: `All checks passed!` (Ruff); `collected 16 items`; `tests/integration/test_database_schema.py ....`, `tests/integration/test_garage_s3.py ...`, `tests/integration/test_storage_service.py .....`, `tests/test_celery_config.py ...`, `tests/test_toolchain.py .`; `16 passed, 1 warning in 7.61s`; Vitest `Test Files 1 passed (1)`, `Tests 1 passed (1)`; Biome `Checked 8 files ... No fixes applied.`; `tsc --noEmit` прошёл; Next production build прошёл.
+  2. Предупреждение: `StarletteDeprecationWarning: Using httpx with starlette.testclient is deprecated; install httpx2 instead` в `tests/integration/test_storage_service.py::test_fastapi_health_route`; тесты не блокирует.
+  3. Slow/ML-тесты не запускались (`make test` использует `pytest -m "not slow"`).
+- **Чем завершилось:** полный `make test` прошёл, включая все 16 backend-тестов на PostgreSQL/Redis/Garage и frontend проверки. Коммит не создавался.
+- **Файлы:** кодовые файлы командой H-05 не изменялись; после выполнения обновлены отчётные файлы:
+  ```text
+   M OPENCODE_REPORT.md
+   M PROGRESS.md
+  ```
+- **Проверка старых тестов:** существующие тесты не изменялись и не удалялись; все 16 pytest-тестов и frontend toolchain test прошли.
+
 ## ACCEPTED_ARCHIVE
 
-H-02 rev 1 и H-03 rev 1 приняты; детальные логи выше оставлены как архивная запись.
+H-02 rev 1, H-03 rev 1, H-04 rev 1 и H-05 rev 1 приняты; детальные логи выше оставлены как архивная запись.

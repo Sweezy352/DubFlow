@@ -21,6 +21,11 @@ Stop them with `make infra-down`. The local Garage endpoint is
 `http://localhost:3900`; its randomly generated development credentials are
 stored in the ignored `.env`.
 
+Run the API with `make api` and a Celery worker with `make worker`; both start
+the local dependencies and load `.env`. The default Celery task limits are a
+300-second soft limit and a 330-second hard limit. Model-specific limits are
+defined with the ML pipeline tasks.
+
 The backend environment is pinned to Python 3.14.11 using `uv.lock`; the
 frontend runtime is pinned to Node.js 26 LTS using `.nvmrc`, with exact npm
 dependencies in `package-lock.json`, Vitest for tests, and Biome 2.6.12 for

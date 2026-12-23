@@ -1,7 +1,14 @@
 # DubFlow — ход разработки
 
 ## 1. Текущая задача и статус
-- T0.1 — PostgreSQL-схема и миграции Alembic реализованы; H-02 (форматирование/lint) и H-03 (повторный полный `make test`) выполнены и прошли. Ожидается проверка задач в `OPENCODE_REPORT.md`; T0.2 не начата, коммит T0.1 не создан.
+- T0.1 завершена; H-02/H-03 и H-04/H-05 приняты в `OPENCODE_REPORT.md`. H-05: полный `make test` прошёл, 16 pytest passed, 1 Vitest passed, frontend checks/build прошли.
+- T0.2 реализована, полный прогон после H-04/H-05 прошёл. Проверка report подтвердила форматирование без изменения поведения и полный успешный прогон; H-04/H-05 отмечены `ACCEPTED`.
+- Общее правило Celery: soft 300s/hard 330s с env overrides; каждая ML-задача в T2.x обязана задать собственные soft/hard limits.
+- Для Redis `acks_late` задан visibility timeout 360s по умолчанию и проверка, что он строго больше hard task limit; при увеличении hard limit visibility нужно увеличить.
+- В целевом тесте есть предупреждение Starlette TestClient о переходе от `httpx` к `httpx2`; оно не блокирует тесты.
+- Worker discovery TDD: новый тест упал по ожидаемой причине — `celery_app.conf.include` было пустым. Добавлен явный include `app.workers.tasks`; unit tests после исправления — 3 passed.
+- Worker discovery regression test после фикса прошёл; финальный T0.2 targeted suite — 8 passed.
+- Тест Redis visibility сначала упал с `KeyError: 'visibility_timeout'`; после настройки broker transport и validation Celery config suite прошёл: 3 passed. Затем полный `make test` прошёл: Ruff, pytest 16 passed (1 известное предупреждение Starlette), Vitest 1 passed, Biome, TypeScript и Next production build.
 - До начала T0.1 `git status` был чистым. TDD-красный этап зафиксировал отсутствие Alembic `script_location`; схема и миграция реализованы, последний целевой PostgreSQL suite прошёл (4 passed).
 - H-01 из `OPENCODE_REPORT.md` проверен: перечисленные изменения ограничены CI/README/PROGRESS/.gitignore, тесты не менялись; clean-snapshot `make test` успешно завершился. Отметил задачу принятой.
 - H-01 (закрытие проблем T0.0): CI больше не копирует `.env.example` в `.env`, а вызывает `python3 scripts/bootstrap_env.py`; README и `PROGRESS.md` описывают единый сценарий автоматической генерации `.env`; в `.gitignore` добавлены `*.swp` и `*.kate-swp`; отчёт записан в `OPENCODE_REPORT.md`.
@@ -21,7 +28,7 @@
 - Коммит не создавался.
 
 ## 2. Следующий шаг
-- Пользователю проверить H-02 и H-03 в `OPENCODE_REPORT.md`; после явного разрешения подготовить коммит T0.1 (без push). T0.2 не начинать без отдельного решения.
+- Ждать следующей инструкции; не коммитить и не переходить к T0.3.
 
 ## 3. Выполненные задачи и подзадачи PLAN.md
 - T0.0: каркас инфраструктуры, lock-файлы, CI, короткие собственные тестовые медиа, браузерный CORS и S3 smoke-тесты завершены.
@@ -29,13 +36,13 @@
 - T0.0: presigned PUT/GET, multipart upload (часть 5 MiB плюс последняя часть), Range, разрешённый CORS origin и доступность ETag проверены; неизвестный Origin тогда получил 403, но с `Access-Control-Allow-Origin: *`.
 - Вне PLAN-задач: H-01 — исправление CI, синхронизация документации по `.env`, игнорирование swap-файлов и повторный clean-snapshot прогон `make test`; подтверждённые решения ранее добавлены в `SPEC.md`; этот прогресс не означает завершения T0.0.
 - T0.1: DDL migration, SQLAlchemy models, Alembic environment и lock обновлены; целевой suite покрывает upgrade/downgrade/re-upgrade, not-null/defaults, enum/time/range checks, unique/FK, принадлежность сегмента клипу сессии и правила удаления.
-- Повторный полный `make test` до H-02/H-03 прошёл этап запуска инфраструктуры и остановился на Ruff до pytest из-за I001/E501. Последний целевой DB suite после добавления всех проверок — 4 passed. Полный workflow после H-02/H-03 прошёл (см. ниже).
+- Полный workflow T0.1 после H-02/H-03 прошёл. В T0.2 тест-first красный прогон выявил отсутствие сервисов; после реализации целевой suite прошёл 7 тестов. Полный `make test` T0.2 после H-04/H-05 прошёл: 16 passed.
 - Красный этап TDD подтверждён: новый модуль собрал 4 теста, все 4 остановились в setup на `alembic.util.exc.CommandError: No 'script_location' key found in configuration.` Это ожидаемая причина — в backend пока отсутствуют `alembic.ini`/migration environment.
 - После красного прогона добавлены согласованные описания схемы в SPEC, SQLAlchemy-модели, Alembic-конфигурация/environment и первая обратимая миграция. SQLAlchemy закреплён прямой зависимостью, `uv.lock` обновлён; зелёный тест не запускался.
 - Целевой зелёный прогон на PostgreSQL: новый модуль — 4 passed, включая upgrade/downgrade/re-upgrade, DB checks/unique/FK/ON DELETE и отсутствие drift между миграцией и SQLAlchemy metadata.
 - Добавлена проверка Alembic autogenerate metadata drift и выровнены имена PK/FK и DESC-индексы моделей с миграцией; после этой правки целевой тест нужно повторить.
 - Повторный целевой запуск после `pythonpath=["."]` прошёл: T0.1 module — 4 passed; migration round-trip и metadata comparison успешны. Расширил проверки на user RESTRICT и каскадное удаление переводов; общий прогон пока ожидает.
-- Последний полный `make test` до H-02/H-03 остановился на Ruff до pytest из-за I001/E501 в новой Alembic/test кодовой части. H-02/H-03 выполнены: форматирование/lint исправлены, полный прогон прошёл; T0.1 ожидает проверки/коммита.
+- Последний полный `make test` T0.2 после H-04/H-05 прошёл: Ruff, pytest 16 passed, frontend checks/build успешны.
 
 ## 4. Созданные и изменённые файлы с назначением
 - `SKILL.md` — переименованный канонический файл инструкций; добавлены требования к ведению этого файла.
@@ -45,12 +52,17 @@
 - `.env.example`, `.gitignore`, `.python-version`, `.nvmrc`, `Makefile`, `README.md`, `docker-compose.yml` — конфигурация локальной разработки и документы запуска.
 - `scripts/infra.sh`, `scripts/render_garage_config.py`, `scripts/test.sh` — генерация локальной конфигурации Garage, управление сервисами, общий прогон.
 - `.github/workflows/ci.yml` — CI с генерацией `.env` через `scripts/bootstrap_env.py`.
-- `OPENCODE_REPORT.md` — протокол выполнения и логи H-01–H-03.
+- `OPENCODE_REPORT.md` — протокол выполнения и логи H-01–H-05.
 - `py-backend/pyproject.toml`, `py-backend/uv.lock` — backend-зависимости, extra ML и lock.
 - `py-backend/app/models.py` — SQLAlchemy metadata для шести таблиц, ограничений и индексов.
 - `py-backend/alembic.ini`, `py-backend/alembic/env.py`, `py-backend/alembic/versions/0001_initial_schema.py` — Alembic конфигурация и обратимая начальная схема.
 - `py-backend/tests/integration/test_database_schema.py` — миграционный цикл, metadata drift, ограничения, составные FK и политика удаления.
-- `HANDOFF_TO_OPENCODE.md` — H-02 форматирование/lint и H-03 повторный полный прогон.
+- `py-backend/app/services/s3.py` — presigned PUT/GET, HEAD, Multipart, CORS ETag и удаление объектов.
+- `py-backend/app/celery_app.py`, `app/workers/tasks.py` — Redis broker/backend, retry до 3 раз с backoff, timeout defaults и queue helper.
+- `py-backend/app/main.py` — FastAPI skeleton, S3 CORS startup и health route.
+- `py-backend/tests/test_celery_config.py`, `py-backend/tests/integration/test_storage_service.py` — timeout/retry settings, Garage operations, CORS, HEAD, API health и Redis enqueue.
+- `.env.example`, `scripts/bootstrap_env.py`, `Makefile`, `README.md` — timeout defaults и API/worker launch commands.
+- `HANDOFF_TO_OPENCODE.md` — H-04/H-05 приняты; документация фиксирует повторный прогон после visibility update.
 - `OPENCODE_REPORT.md` — H-01 принят после проверки.
 - `py-backend/tests/test_toolchain.py`, `py-backend/tests/integration/test_garage_s3.py` — версия Python и S3 smoke-тесты.
 - `py-backend/tests/fixtures/synthetic-speech.wav`, `synthetic-speech.mp4`, `speech-annotation.json` — короткий синтетический голос, тест-видео и разметка.
@@ -64,6 +76,9 @@
 - ML lock: Demucs 4.1.0, Silero VAD 6.3, pyannote.audio 4.2.0, PySceneDetect 0.7.4, faster-whisper 1.2.1, Torch/TorchAudio 2.11.0, TorchCodec 0.17.0. Все extras установлены и импортированы в чистом Linux/Python 3.14.11 контейнере; модели не загружались.
 - Intel macOS исключён из `uv`-матрицы: ограничение Demucs там требует Torch <2.3, а pyannote.audio — Torch >=2.8.
 - T0.1 подтверждено: UUID с `gen_random_uuid()`; UTC `timestamptz`; nullability/defaults; FK-delete policies; enum/language/time checks; каталожные индексы; `dub_takes.clip_id` и составные FK для проверки принадлежности сегмента клипу сессии.
+- T0.2 подтверждено: Celery общий soft/hard timeout 300s/330s; ML-specific limits уточняются перед T2.x.
+- T0.2: defaults `CELERY_TASK_SOFT_TIME_LIMIT=300` и `CELERY_TASK_TIME_LIMIT=330` можно переопределять env. `CELERY_REDIS_VISIBILITY_TIMEOUT=360` должен быть больше hard limit, чтобы late-ack задачи не становились доступными повторно до завершения.
+- Для T2.x принято: каждая ML-задача задаёт собственные soft и hard time limits.
 
 ## 6. Версии инструментов
 - Проверенный toolchain проекта: Python 3.14.11 (`uv.lock`), uv 0.14.0, Node.js 26.15.1 (`.nvmrc`), npm 11.21.3, SQLAlchemy 2.1.10, Playwright 1.66.1, Chromium 161.0.8219.4; lock-файлы `py-backend/uv.lock` и `frontend/package-lock.json`.
@@ -73,9 +88,13 @@
 ## 7. Запуск окружения и тестов
 - Подготовка: установить uv 0.14.0 и Node из `.nvmrc` (или позволить `scripts/ensure-node.sh` скачать pinned Node); `.env` создаётся автоматически через `scripts/bootstrap_env.py` при `make test` или `make infra-up` с mode 600; `.env.example` — только справочник, копировать его в `.env` нельзя. Для rootless Podman сервисный скрипт сам запускает user socket.
 - Полный запуск: `make test`; отдельно инфраструктура: `make infra-up`, остановка без удаления данных: `make infra-down`.
+- T0.2 targeted до новой visibility assertion прошёл 8 tests на Garage/Redis; текущий полный прогон после visibility update прошёл 16 pytest.
+- Новая visibility assertion: red run 1 failed с отсутствующим `visibility_timeout`; после реализации Celery tests — 3 passed.
 - Последний выполненный полный `make test` в чистом snapshot `/tmp/dubflow-clean-checkout-h01-r1`: backend Ruff — All checks passed, pytest — 4 passed; frontend Vitest — 1 passed, Biome, TypeScript и Next production build прошли. ML real-model tests не запускались; только import-check без моделей выполнен в чистом контейнере.
 - T0.1: целевая команда `set -a && . ./.env && set +a && cd py-backend && uv run --locked pytest tests/integration/test_database_schema.py -q` — 4 passed; включает round-trip/re-upgrade и сравнение PostgreSQL schema с ORM metadata.
-- Текущий полный `make test` до H-02/H-03 остановился в Ruff: I001 import sorting и E501 в Alembic/test коде. После H-02/H-03 полный `make test` из корня прошёл: Ruff — All checks passed; pytest — 8 passed (`test_database_schema.py` 4, `test_garage_s3.py` 3, `test_toolchain.py` 1); frontend Vitest — 1 passed, Biome, TypeScript и Next production build прошли. Slow/ML-тесты не запускались.
+- T0.1 full `make test` после H-02/H-03 прошёл: pytest 8 passed, frontend Vitest 1 passed, Biome, TypeScript и Next build успешны.
+- T0.2 полный `make test` до H-04/H-05 остановился в Ruff на E501 (`app/celery_app.py`, `tests/integration/test_storage_service.py`) и I001 (`app/main.py`), до pytest/frontend. После H-04/H-05 полный `make test` из корня прошёл: Ruff — All checks passed; pytest — 16 passed, 1 warning (`StarletteDeprecationWarning` про `httpx`/`httpx2` в `test_fastapi_health_route`, не блокирует); frontend Vitest — 1 passed, Biome, TypeScript и Next production build прошли. ML real-model tests не запускались.
+- После добавления Redis visibility config полный `make test` прошёл: pytest 16 passed и весь frontend test/lint/typecheck/build успешен; slow/ML real-model tests не запускались.
 - В fresh clean snapshot автоматически создан `.env` (mode 600); полный `make test` прошёл. GitHub Secret Scanning предварительно не обнаруживал секретов в `.env.example` и скриптах; перед коммитом выполняется финальный staged review.
 - Сырой снимок HTTP-ответов Garage 2.6.0 (заголовки показаны как пары name/value):
   - Origin `http://localhost:3000`: OPTIONS `200`, `Access-Control-Allow-Origin: http://localhost:3000`, methods `GET, PUT, HEAD`, headers `*`, expose `ETag`; GET `200`, HEAD `200`, PUT `200`, все три имеют ACAO `http://localhost:3000` и expose `ETag`.
@@ -87,7 +106,7 @@
 - Headless Chromium проверен локально; CI workflow настроен на `playwright install --with-deps chromium` и генерацию `.env` через `scripts/bootstrap_env.py`, но сам hosted GitHub Actions run не запускался.
 - Поиск `-iname spec.md` вернул ровно `./SPEC.md`; отдельного `spec.md` нет.
 - CORS пункты 1–3 прошли локально: denied OPTIONS 403, обычные чужие GET/HEAD/PUT без ACAO, browser разрешённого и чужого Origin дал ожидаемые результаты.
-- T0.1: H-02/H-03 выполнены и ожидают проверки в `OPENCODE_REPORT.md`; коммит не выполнялся; T0.2 не начата.
+- T0.2 проверена полным прогоном после visibility update; H-04/H-05 приняты. Коммит не выполнялся; T0.3 не начата.
 
 ## 9. Открытые вопросы
 - До этапа T2.4 спросить провайдера LLM.
