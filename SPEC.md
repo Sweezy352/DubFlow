@@ -27,14 +27,21 @@
 * Изменять и удалять объект может только владелец.
 
 ### 2.3. База данных (PostgreSQL)
-* `users`: `id`, `username` (unique), `email` (unique), `password_hash`, `created_at`
-* `clips`: `id`, `author_id`, `title`, `source_type` (`anime`/`movie`/`game`), `original_lang`, `duration_ms`, `status` (`uploading`/`processing`/`ready`/`failed`), `error_message`, `is_public`, `sha256`, `source_key`, `video_key`, `background_audio_key`, `vocals_audio_key`, `thumbnail_key`, `created_at`
-* `clip_segments`: `id`, `clip_id`, `order_index`, `source_start_ms`, `source_end_ms`, `start_ms`, `end_ms`, `speaker_label`, `original_text`
+* Все PK — `uuid NOT NULL DEFAULT gen_random_uuid()`. Все даты — `timestamptz NOT NULL DEFAULT now()`; приложение и соединения работают в UTC. Это хранит момент времени независимо от отображаемой timezone.
+* `users`: `id`, `username` (NOT NULL, unique), `email` (NOT NULL, unique), `password_hash` (NOT NULL), `created_at` (NOT NULL).
+* `clips`: `id`, `author_id` (NOT NULL), `title` (NOT NULL), `source_type` (NOT NULL: `anime`/`movie`/`game`), `original_lang` (NOT NULL), `target_lang` (NOT NULL), `duration_ms`, `status` (NOT NULL: `uploading`/`processing`/`ready`/`failed`), `error_message`, `is_public` (NOT NULL), `sha256`, `source_key` (NOT NULL), `video_key`, `background_audio_key`, `vocals_audio_key`, `thumbnail_key`, `created_at` (NOT NULL).
+  * Defaults: `status='uploading'`, `is_public=false`, `created_at=now()`. `duration_ms`, trusted `sha256`, `error_message` and processed object keys are nullable until known; a supplied duration must be positive. SHA-256 index is non-unique; visibility-aware deduplication remains application logic.
+* `clip_segments`: `id`, `clip_id` (NOT NULL), `order_index` (NOT NULL), `source_start_ms`/`source_end_ms` (NOT NULL), `start_ms`/`end_ms` (NOT NULL), `speaker_label`, `original_text`.
   * `source_*` — время в исходнике; `start_ms`/`end_ms` — время в нарезанном клипе (по нему работают плеер, запись и рендер).
-  * unique (`clip_id`, `order_index`); `end_ms > start_ms`.
-* `clip_translations`: `id`, `segment_id`, `lang_code`, `translated_text`; unique (`segment_id`, `lang_code`)
-* `dub_sessions`: `id`, `clip_id`, `user_id`, `target_lang`, `selected_role` (`speaker_label` или NULL = все), `sync_mode` (`timed`/`free`), `status` (`draft`/`rendering`/`ready`/`failed`), `error_message`, `result_video_key`, `is_public`, `created_at`
-* `dub_takes`: `id`, `session_id`, `segment_id`, `audio_key`, `duration_ms`, `updated_at`; unique (`session_id`, `segment_id`); сегмент принадлежит клипу сессии.
+  * Unique (`clip_id`, `order_index`); `order_index >= 0`, `source_end_ms > source_start_ms`, `end_ms > start_ms`. `speaker_label` и `original_text` nullable до диаризации и ASR.
+* `clip_translations`: `id`, `segment_id` (NOT NULL), `lang_code` (NOT NULL), `translated_text` (NOT NULL); unique (`segment_id`, `lang_code`).
+* `dub_sessions`: `id`, `clip_id` (NOT NULL), `user_id` (NOT NULL), `target_lang` (NOT NULL), `selected_role` (`speaker_label` или NULL = все), `sync_mode` (NOT NULL: `timed`/`free`), `status` (NOT NULL: `draft`/`rendering`/`ready`/`failed`), `error_message`, `result_video_key`, `is_public` (NOT NULL), `created_at` (NOT NULL).
+  * Defaults: `sync_mode='timed'`, `status='draft'`, `is_public=false`, `created_at=now()`.
+* `dub_takes`: `id`, `session_id` (NOT NULL), `clip_id` (NOT NULL), `segment_id` (NOT NULL), `audio_key` (NOT NULL), `duration_ms`, `updated_at` (NOT NULL); unique (`session_id`, `segment_id`). `duration_ms` nullable до проверки аудио и положительно, если задан; приложение обновляет `updated_at` при изменении.
+  * Для гарантии, что сегмент принадлежит клипу сессии, уникальны пары (`id`, `clip_id`) в `dub_sessions` и `clip_segments`; составные FK (`session_id`, `clip_id`) и (`segment_id`, `clip_id`) из `dub_takes` ссылаются на эти пары.
+* Статусы, языки, `source_type` и `sync_mode` ограничены DB `CHECK`: `original_lang` — `ja`/`en`/`ru`/`ko`/`zh`; `target_lang` и `lang_code` — `ru`/`en`; остальные множества перечислены в соответствующих полях выше. Для ненулевых длительностей действует `CHECK (> 0)`.
+* FK-индексы создаются там, где их не покрывает индекс/unique-ограничение. Индексы каталога: `(author_id, created_at DESC, id DESC)`, partial `(source_type, created_at DESC, id DESC) WHERE is_public AND status='ready'`, и `sha256` для ненулевых значений. Для дублей: `(user_id, created_at DESC)`, `(clip_id, created_at DESC)` и partial `(clip_id, created_at DESC) WHERE is_public AND status='ready'`. Публичные списки стабилизируют порядок как `created_at DESC, id DESC`.
+* Удаление пользователя ограничено `RESTRICT` по клипам и сессиям. Удаление клипа каскадно удаляет его сегменты и переводы, но наличие `dub_sessions` запрещает удаление клипа через `RESTRICT`; прикладная логика сначала проверяет F5 и явно удаляет допустимые сессии. Удаление сессии каскадно удаляет takes; удаление сегмента запрещено (`RESTRICT`), пока на него ссылаются takes.
 
 ### 2.4. Общие правила API
 * Ошибки возвращаются в формате `application/problem+json` по RFC 9457.

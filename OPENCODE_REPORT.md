@@ -4,14 +4,16 @@
 
 | Task-ID | rev | status | review | Краткий итог |
 |---|---|---|---|---|
-| H-01 | 1 | READY_FOR_REVIEW | UNREVIEWED | Исправлен CI (генерация `.env` через `scripts/bootstrap_env.py`), синхронизированы README/PROGRESS, добавлены swap-паттерны в `.gitignore`; clean-snapshot `make test` прошёл, commit не создан. |
+| H-01 | 1 | ACCEPTED | ACCEPTED | Исправлен CI (генерация `.env` через `scripts/bootstrap_env.py`), синхронизированы README/PROGRESS, добавлены swap-паттерны в `.gitignore`; clean-snapshot `make test` прошёл, commit не создан. |
+| H-02 | 1 | ACCEPTED | ACCEPTED | Ruff I001 (3 fixed) и format выполнены; E501 в `test_database_schema.py` устранён переносом строки без изменения SQL; целевой `ruff check` — All checks passed. |
+| H-03 | 1 | ACCEPTED | ACCEPTED | Полный `make test` из корня прошёл: Ruff, pytest 8 passed, Vitest 1 passed, Biome, TypeScript, Next build. Коммит не создавался. |
 
 ## Детальный блок
 
 ### H-01, rev 1
 
-- **status:** READY_FOR_REVIEW
-- **review:** UNREVIEWED
+- **status:** ACCEPTED
+- **review:** ACCEPTED
 - **Логи выполнения:**
   1. Проверка старого поведения CI (placeholder из `.env.example`):
      - команда: `GARAGE_RPC_SECRET=replace-with-a-random-local-value python3 scripts/render_garage_config.py`
@@ -55,6 +57,56 @@
   ```
 - **Проверка старых тестов:** существующие тесты не изменялись и не удалялись: `py-backend/tests/test_toolchain.py`, `py-backend/tests/integration/test_garage_s3.py`, `frontend/src/toolchain.test.ts` остались без изменений H-01.
 
+### H-02, rev 1
+
+- **status:** ACCEPTED
+- **review:** ACCEPTED
+- **Логи выполнения:**
+  1. Сортировка импортов (workdir `py-backend`):
+     - команда: `uv run --locked ruff check --select I --fix app/models.py alembic/env.py alembic/versions/0001_initial_schema.py tests/integration/test_database_schema.py`
+     - exit code: `0`
+     - вывод: `Found 3 errors (3 fixed, 0 remaining).`
+  2. Форматирование:
+     - команда: `uv run --locked ruff format app/models.py alembic/env.py alembic/versions/0001_initial_schema.py tests/integration/test_database_schema.py`
+     - exit code: `0`
+     - вывод: `4 files reformatted`
+  3. Первичная проверка:
+     - команда: `uv run --locked ruff check app/models.py alembic/env.py alembic/versions/0001_initial_schema.py tests/integration/test_database_schema.py`
+     - exit code: `1`
+     - вывод: `E501 Line too long (102 > 100)` в `tests/integration/test_database_schema.py:183:101` (строка SQL `INSERT INTO clips ...`).
+  4. Устранение E501: строковый литерал SQL разбит на две соседние строки без изменения содержимого запроса и логики/ассертов (правка через edit tool, не изменение поведения).
+  5. Финальная проверка:
+     - команда: `uv run --locked ruff check app/models.py alembic/env.py alembic/versions/0001_initial_schema.py tests/integration/test_database_schema.py`
+     - exit code: `0`
+     - вывод: `All checks passed!`
+- **Чем завершилось:** импорт-сортировка и форматирование применены, E501 устранён, целевой Ruff проходит. Логика миграции и ограничений не менялась.
+- **Файлы (`git status --short --untracked-files=all`):**
+  ```text
+  ?? py-backend/alembic/env.py
+  ?? py-backend/alembic/versions/0001_initial_schema.py
+  ?? py-backend/app/models.py
+  ?? py-backend/tests/integration/test_database_schema.py
+  ```
+- **Проверка старых тестов:** `py-backend/tests/test_toolchain.py`, `py-backend/tests/integration/test_garage_s3.py`, `frontend/src/toolchain.test.ts` не менялись. Новый тест T0.1 `py-backend/tests/integration/test_database_schema.py` затронут только форматированием/переносом строки в рамках явной задачи H-02; ассерты и логика не менялись.
+
+### H-03, rev 1
+
+- **status:** ACCEPTED
+- **review:** ACCEPTED
+- **Логи выполнения:**
+  1. Полный прогон из корня:
+     - команда: `make test`
+     - exit code: `0`
+     - ключевой вывод: `All checks passed!` (Ruff); `collected 8 items`; `tests/integration/test_database_schema.py ....`, `tests/integration/test_garage_s3.py ...`, `tests/test_toolchain.py .`; `8 passed in 6.19s`; Vitest `Test Files 1 passed (1)`, `Tests 1 passed (1)`; Biome `Checked 8 files ... No fixes applied.`; `tsc --noEmit` прошёл; Next production build прошёл.
+  2. Slow/ML-тесты не запускались: стандартная команда `make test` использует pytest с `-m "not slow"`.
+- **Чем завершилось:** полный `make test` прошёл, включая новый integration suite T0.1 (`test_database_schema.py`, 4 passed) и существующие S3/toolchain тесты (4 passed суммарно). Коммит не создавался.
+- **Файлы:** кодовые файлы командой H-03 не изменялись; после выполнения обновлены отчётные файлы:
+  ```text
+   M OPENCODE_REPORT.md
+   M PROGRESS.md
+  ```
+- **Проверка старых тестов:** существующие тесты не изменялись и не удалялись; все 8 pytest-тестов и frontend toolchain test прошли.
+
 ## ACCEPTED_ARCHIVE
 
-Пока нет.
+H-02 rev 1 и H-03 rev 1 приняты; детальные логи выше оставлены как архивная запись.

@@ -11,6 +11,7 @@ dependencies = [
     "psycopg[binary]==3.3.10",
     "pydantic-settings==2.16.4",
     "python-multipart==0.0.37",
+    "sqlalchemy==2.1.10",
     "uvicorn[standard]==0.58.0",
 ]
 
@@ -33,6 +34,7 @@ ml = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
     "integration: requires the local PostgreSQL, Redis, or Garage services",
     "slow: uses real ML models or long-running media processing",
