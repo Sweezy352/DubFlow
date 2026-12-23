@@ -18,6 +18,8 @@ if not env_path.exists():
             f"{database_password}@localhost:5432/dubflow"
         ),
         "REDIS_URL=redis://localhost:6379/0",
+        f"AUTH_JWT_SECRET={secrets.token_urlsafe(48)}",
+        "AUTH_COOKIE_SECURE=false",
         "CELERY_TASK_SOFT_TIME_LIMIT=300",
         "CELERY_TASK_TIME_LIMIT=330",
         "CELERY_REDIS_VISIBILITY_TIMEOUT=360",
@@ -39,3 +41,19 @@ if not env_path.exists():
     else:
         with os.fdopen(descriptor, "w", encoding="utf-8") as env_file:
             env_file.write("\n".join(values) + "\n")
+else:
+    existing = env_path.read_text(encoding="utf-8")
+    additions = []
+    if not any(
+        line.startswith("AUTH_JWT_SECRET=") and line.partition("=")[2].strip()
+        for line in existing.splitlines()
+    ):
+        additions.append(f"AUTH_JWT_SECRET={secrets.token_urlsafe(48)}")
+    if not any(line.startswith("AUTH_COOKIE_SECURE=") for line in existing.splitlines()):
+        additions.append("AUTH_COOKIE_SECURE=false")
+    if additions:
+        os.chmod(env_path, 0o600)
+        with env_path.open("a", encoding="utf-8") as env_file:
+            if existing and not existing.endswith("\n"):
+                env_file.write("\n")
+            env_file.write("\n".join(additions) + "\n")

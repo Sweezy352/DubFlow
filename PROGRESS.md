@@ -1,8 +1,25 @@
 # DubFlow — ход разработки
 
 ## 1. Текущая задача и статус
-- T0.1 завершена; H-02/H-03 и H-04/H-05 приняты в `OPENCODE_REPORT.md`. H-05: полный `make test` прошёл, 16 pytest passed, 1 Vitest passed, frontend checks/build прошли.
-- T0.2 реализована, полный прогон после H-04/H-05 прошёл. Проверка report подтвердила форматирование без изменения поведения и полный успешный прогон; H-04/H-05 отмечены `ACCEPTED`.
+- T0.3 (auth и базовые права) реализована; целевые auth tests и полный `make test` прошли. Коммит не выполнялся.
+- Перед началом T0.3 `git status --short` показал только изменение `PROGRESS.md`; изменения T0.1/T0.2 уже находятся в HEAD.
+- Пользователь подтвердил login rate limit: 5 неудачных попыток за 15 минут на IP и email.
+- Добавлены integration tests для регистрации, Argon2id-хэша, cookie/JWT/CSRF, `/me`, ошибок RFC 9457, конфликтов регистрации и ограничения входа.
+- Красный этап TDD: targeted pytest завершился ожидаемо `5 failed`; все запросы auth получили `404 Not Found`, поскольку auth routes отсутствуют. PostgreSQL миграция и Garage/Redis/PostgreSQL test setup прошли.
+- Добавлен тест доступа к приватному клипу: владелец видит статус, чужому пользователю приватный и отсутствующий ID должны возвращать одинаковый `404`.
+- Добавлены модули DB dependency, RFC 9457, JWT/CSRF, Argon2id auth routes, login limits в Redis, cookie-based CORS и приватная выдача статуса клипа; полный зелёный прогон подтверждён ниже.
+- Ruff check новых файлов прошёл. `ruff format --check` сообщил, что один файл (`app/security.py`) требует форматирования; pytest этим запуском не был вызван. Bootstrap добавил недостающие AUTH настройки только в локальный ignored `.env`.
+- После форматирования auth integration suite: 3 passed, 3 failed. Причина — три теста повторно использовали email/username в одном модульном наборе; тестовые префиксы разнесены, production behavior не менялся.
+- Целевой auth integration suite после изоляции тестовых аккаунтов прошёл: 6 passed; Ruff check и format check новых файлов прошли. Сохранилось предупреждение Starlette/httpx из предыдущего прогона.
+- После добавления негативных проверок выявилась изоляция тестов rate-limit: Redis правильно сохранял общий IP-счётчик между тестовыми случаями, поэтому повторный suite получил 429 до ожидаемого входа. Production rate-limit не менялся; каждому тестовому клиенту назначен отдельный loopback IP.
+- Целевой auth suite после изоляции IP прошёл: 7 passed; Ruff check прошёл. Известное предупреждение Starlette TestClient/httpx сохраняется.
+- При review перед полным прогоном обнаружены ещё два edge case для исправления: CORS middleware должен оборачивать CSRF middleware, чтобы browser видел RFC error; `Retry-After` должен учитывать только исчерпанные IP/email лимиты. В `.env.example` JWT secret теперь пустой, а локальный bootstrap генерирует настоящее значение в ignored `.env`.
+- Исправлен порядок CORS/CSRF middleware; rate limit теперь возвращает TTL только исчерпанного IP/email bucket. Прямые зависимости приведены к точным lock-версиям (pwdlib 0.4.2, PyJWT 2.15.1, Redis 8.2.1). Добавлены тесты RFC validation response, CSRF forgery с CORS response и сброса rate limit после успешного входа; ещё не запускались.
+- `uv lock --check` ожидаемо сообщил о несоответствии requirements после перехода с диапазонов на точные версии; синхронизация `uv.lock` ещё не запускалась.
+- `uv lock` синхронизировал exact pins, `uv lock --check` и Ruff прошли. Auth suite: 6 passed, 1 failed, потому что повторные `POST /login` после установления auth cookie не передавали CSRF header; test теперь использует выданный CSRF cookie token.
+- Финальный targeted auth suite: 7 passed; Ruff/format/lock проверки прошли. Есть прежнее предупреждение `StarletteDeprecationWarning` про `httpx`.
+- Полный `make test` после T0.3 завершился с кодом 0: Ruff, pytest 23 passed (1 известное предупреждение Starlette/httpx), Vitest 1 passed, Biome, TypeScript и Next production build прошли.
+- После этого уточнён bootstrap: если в уже существующем `.env` AUTH_JWT_SECRET пустой, скрипт создаёт и добавляет локальное случайное значение; повторный полный `make test` прошёл.
 - Общее правило Celery: soft 300s/hard 330s с env overrides; каждая ML-задача в T2.x обязана задать собственные soft/hard limits.
 - Для Redis `acks_late` задан visibility timeout 360s по умолчанию и проверка, что он строго больше hard task limit; при увеличении hard limit visibility нужно увеличить.
 - В целевом тесте есть предупреждение Starlette TestClient о переходе от `httpx` к `httpx2`; оно не блокирует тесты.
@@ -28,7 +45,7 @@
 - Коммит не создавался.
 
 ## 2. Следующий шаг
-- Ждать следующей инструкции; не коммитить и не переходить к T0.3.
+- Ожидать подтверждения пользователя; до него не коммитить и не начинать T0.4.
 
 ## 3. Выполненные задачи и подзадачи PLAN.md
 - T0.0: каркас инфраструктуры, lock-файлы, CI, короткие собственные тестовые медиа, браузерный CORS и S3 smoke-тесты завершены.
@@ -37,6 +54,7 @@
 - Вне PLAN-задач: H-01 — исправление CI, синхронизация документации по `.env`, игнорирование swap-файлов и повторный clean-snapshot прогон `make test`; подтверждённые решения ранее добавлены в `SPEC.md`; этот прогресс не означает завершения T0.0.
 - T0.1: DDL migration, SQLAlchemy models, Alembic environment и lock обновлены; целевой suite покрывает upgrade/downgrade/re-upgrade, not-null/defaults, enum/time/range checks, unique/FK, принадлежность сегмента клипу сессии и правила удаления.
 - Полный workflow T0.1 после H-02/H-03 прошёл. В T0.2 тест-first красный прогон выявил отсутствие сервисов; после реализации целевой suite прошёл 7 тестов. Полный `make test` T0.2 после H-04/H-05 прошёл: 16 passed.
+- T0.3: регистрация/вход, Argon2id, JWT HttpOnly cookie, CSRF, RFC 9457, rate limit на Redis, `/me` и выдача статуса клипа только владельцу либо для публичного готового клипа; 7 auth integration tests и полный `make test` прошли.
 - Красный этап TDD подтверждён: новый модуль собрал 4 теста, все 4 остановились в setup на `alembic.util.exc.CommandError: No 'script_location' key found in configuration.` Это ожидаемая причина — в backend пока отсутствуют `alembic.ini`/migration environment.
 - После красного прогона добавлены согласованные описания схемы в SPEC, SQLAlchemy-модели, Alembic-конфигурация/environment и первая обратимая миграция. SQLAlchemy закреплён прямой зависимостью, `uv.lock` обновлён; зелёный тест не запускался.
 - Целевой зелёный прогон на PostgreSQL: новый модуль — 4 passed, включая upgrade/downgrade/re-upgrade, DB checks/unique/FK/ON DELETE и отсутствие drift между миграцией и SQLAlchemy metadata.
@@ -61,6 +79,10 @@
 - `py-backend/app/celery_app.py`, `app/workers/tasks.py` — Redis broker/backend, retry до 3 раз с backoff, timeout defaults и queue helper.
 - `py-backend/app/main.py` — FastAPI skeleton, S3 CORS startup и health route.
 - `py-backend/tests/test_celery_config.py`, `py-backend/tests/integration/test_storage_service.py` — timeout/retry settings, Garage operations, CORS, HEAD, API health и Redis enqueue.
+- `py-backend/app/db.py`, `app/security.py`, `app/problems.py`, `app/schemas/auth.py`, `app/api/auth.py`, `app/api/clips.py` — SQLAlchemy sessions, JWT/Argon2id auth, signed double-submit CSRF, RFC 9457, owner/public clip visibility.
+- `py-backend/tests/integration/test_auth.py` — T0.3 registration/login/CSRF/rate-limit/problem-details/private access integration tests.
+- `py-backend/pyproject.toml`, `py-backend/uv.lock` — зафиксированы pwdlib/Argon2, PyJWT и redis-py.
+- `.env.example`, `scripts/bootstrap_env.py` — пустой reference для JWT secret; случайный секрет генерируется только в локальный `.env`, secure-cookie config выставлен для локального HTTP.
 - `.env.example`, `scripts/bootstrap_env.py`, `Makefile`, `README.md` — timeout defaults и API/worker launch commands.
 - `HANDOFF_TO_OPENCODE.md` — H-04/H-05 приняты; документация фиксирует повторный прогон после visibility update.
 - `OPENCODE_REPORT.md` — H-01 принят после проверки.
@@ -79,11 +101,13 @@
 - T0.2 подтверждено: Celery общий soft/hard timeout 300s/330s; ML-specific limits уточняются перед T2.x.
 - T0.2: defaults `CELERY_TASK_SOFT_TIME_LIMIT=300` и `CELERY_TASK_TIME_LIMIT=330` можно переопределять env. `CELERY_REDIS_VISIBILITY_TIMEOUT=360` должен быть больше hard limit, чтобы late-ack задачи не становились доступными повторно до завершения.
 - Для T2.x принято: каждая ML-задача задаёт собственные soft и hard time limits.
+- Для T0.3 подтверждено в чате: 5 login failures за 15 минут; лимиты ведутся отдельно по IP и email. JWT-cookie HttpOnly, SameSite=Lax, 24 часа; CSRF — signed double-submit cookie + `X-CSRF-Token`; production secure-cookie default true, локальный bootstrap явно ставит false для localhost HTTP.
 
 ## 6. Версии инструментов
 - Проверенный toolchain проекта: Python 3.14.11 (`uv.lock`), uv 0.14.0, Node.js 26.15.1 (`.nvmrc`), npm 11.21.3, SQLAlchemy 2.1.10, Playwright 1.66.1, Chromium 161.0.8219.4; lock-файлы `py-backend/uv.lock` и `frontend/package-lock.json`.
 - Контейнерные теги: postgres:19.0, redis:8.10.0, dxflrs/garage:v2.6.0, jrottenberg/ffmpeg:9.1-ubuntu (опциональный `media-tools` profile).
 - Fixture: eSpeak NG 1.51.1 создал синтетическую речь; pinned `jrottenberg/ffmpeg:9.1-ubuntu` сгенерировал MP4, `ffprobe` подтвердил 2.435011 секунды.
+- T0.3 добавлены pinned backend auth dependencies: pwdlib 0.4.2 + argon2-cffi 25.1.0, PyJWT 2.15.1, redis-py 8.2.1 (`pyproject.toml`/`uv.lock`).
 
 ## 7. Запуск окружения и тестов
 - Подготовка: установить uv 0.14.0 и Node из `.nvmrc` (или позволить `scripts/ensure-node.sh` скачать pinned Node); `.env` создаётся автоматически через `scripts/bootstrap_env.py` при `make test` или `make infra-up` с mode 600; `.env.example` — только справочник, копировать его в `.env` нельзя. Для rootless Podman сервисный скрипт сам запускает user socket.
@@ -95,6 +119,8 @@
 - T0.1 full `make test` после H-02/H-03 прошёл: pytest 8 passed, frontend Vitest 1 passed, Biome, TypeScript и Next build успешны.
 - T0.2 полный `make test` до H-04/H-05 остановился в Ruff на E501 (`app/celery_app.py`, `tests/integration/test_storage_service.py`) и I001 (`app/main.py`), до pytest/frontend. После H-04/H-05 полный `make test` из корня прошёл: Ruff — All checks passed; pytest — 16 passed, 1 warning (`StarletteDeprecationWarning` про `httpx`/`httpx2` в `test_fastapi_health_route`, не блокирует); frontend Vitest — 1 passed, Biome, TypeScript и Next production build прошли. ML real-model tests не запускались.
 - После добавления Redis visibility config полный `make test` прошёл: pytest 16 passed и весь frontend test/lint/typecheck/build успешен; slow/ML real-model tests не запускались.
+- T0.3 targeted команда `cd py-backend && uv run --locked pytest tests/integration/test_auth.py -q` прошла: 7 passed, 1 известное Starlette/httpx предупреждение. Ruff check/format и `uv lock --check` прошли.
+- Последний полный `make test` после bootstrap edge-case fix: Ruff — All checks passed; pytest — 23 passed (1 предупреждение Starlette/httpx); Vitest — 1 passed; Biome, TypeScript и Next production build прошли. ML real-model tests не запускались.
 - В fresh clean snapshot автоматически создан `.env` (mode 600); полный `make test` прошёл. GitHub Secret Scanning предварительно не обнаруживал секретов в `.env.example` и скриптах; перед коммитом выполняется финальный staged review.
 - Сырой снимок HTTP-ответов Garage 2.6.0 (заголовки показаны как пары name/value):
   - Origin `http://localhost:3000`: OPTIONS `200`, `Access-Control-Allow-Origin: http://localhost:3000`, methods `GET, PUT, HEAD`, headers `*`, expose `ETag`; GET `200`, HEAD `200`, PUT `200`, все три имеют ACAO `http://localhost:3000` и expose `ETag`.
@@ -106,7 +132,8 @@
 - Headless Chromium проверен локально; CI workflow настроен на `playwright install --with-deps chromium` и генерацию `.env` через `scripts/bootstrap_env.py`, но сам hosted GitHub Actions run не запускался.
 - Поиск `-iname spec.md` вернул ровно `./SPEC.md`; отдельного `spec.md` нет.
 - CORS пункты 1–3 прошли локально: denied OPTIONS 403, обычные чужие GET/HEAD/PUT без ACAO, browser разрешённого и чужого Origin дал ожидаемые результаты.
-- T0.2 проверена полным прогоном после visibility update; H-04/H-05 приняты. Коммит не выполнялся; T0.3 не начата.
+- T0.2 проверена полным прогоном после visibility update; H-04/H-05 приняты.
+- T0.3 auth не проверялась отдельным headless-браузерным E2E; API cookie/CSRF/CORS behavior проверен integration-тестами. Hosted GitHub Actions run не запускался.
 
 ## 9. Открытые вопросы
 - До этапа T2.4 спросить провайдера LLM.

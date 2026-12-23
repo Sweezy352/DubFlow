@@ -1,8 +1,26 @@
+import hmac
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.auth import router as auth_router
+from app.api.clips import router as clips_router
+from app.problems import (
+    http_exception_handler,
+    problem_response,
+    validation_exception_handler,
+)
+from app.security import (
+    ACCESS_COOKIE_NAME,
+    CSRF_COOKIE_NAME,
+    InvalidAuthToken,
+    access_token_user_id,
+    is_valid_csrf_token,
+)
 from app.services.s3 import S3Storage
 
 
@@ -16,6 +34,45 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="DubFlow API", lifespan=lifespan)
+app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
+app.include_router(auth_router)
+app.include_router(clips_router)
+
+
+@app.middleware("http")
+async def enforce_csrf(request: Request, call_next):
+    if (
+        request.url.path.startswith("/api/")
+        and request.method not in {"GET", "HEAD", "OPTIONS"}
+        and ACCESS_COOKIE_NAME in request.cookies
+    ):
+        try:
+            access_token_user_id(request.cookies[ACCESS_COOKIE_NAME])
+        except InvalidAuthToken:
+            return problem_response(401, "Authentication is required.", request.url.path)
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
+        csrf_header = request.headers.get("X-CSRF-Token")
+        if (
+            not is_valid_csrf_token(csrf_cookie)
+            or not csrf_header
+            or not hmac.compare_digest(csrf_cookie, csrf_header)
+        ):
+            return problem_response(403, "CSRF token is missing or invalid.", request.url.path)
+    return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        origin.strip()
+        for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+        if origin.strip()
+    ],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
+)
 
 
 @app.get("/health")
