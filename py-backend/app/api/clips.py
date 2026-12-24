@@ -1,36 +1,45 @@
 import math
 import os
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from botocore.exceptions import ClientError
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, get_optional_user
 from app.db import get_db
-from app.models import Clip, User
+from app.models import Clip, ClipUploadReservation, DubSession, DubTake, User
 from app.problems import problem_responses
 from app.schemas.auth import ClipStatusResponse
 from app.schemas.clips import (
     MULTIPART_PART_SIZE_BYTES,
     MULTIPART_THRESHOLD_BYTES,
     UPLOAD_URL_EXPIRES_IN_SECONDS,
+    ClipDeleteResponse,
+    ClipDetailResponse,
+    ClipLibraryResponse,
+    ClipPublicationRequest,
+    ClipPublicationResponse,
+    ClipSummary,
     CompleteClipRequest,
     DedupSuggestion,
     MultipartPartUrl,
     MultipartUploadInfo,
+    PublicDubSummary,
     SingleUploadInfo,
     UploadUrlRequest,
     UploadUrlResponse,
 )
+from app.services.deletion import StorageUnavailableError, delete_keys_idempotent
 from app.workers import tasks as worker_tasks
 
 router = APIRouter(prefix="/api/clips", tags=["clips"])
 
 DAILY_UPLOAD_RESERVATION_LIMIT = 10
+GET_URL_EXPIRES_IN_SECONDS = 3600
 _RETRY_AFTER_RESPONSE = {
     "Retry-After": {
         "description": "Seconds until the next UTC day when upload quota resets.",
@@ -58,11 +67,62 @@ def _utc_day_bounds() -> tuple[datetime, datetime]:
     return start, start + timedelta(days=1)
 
 
+def _presigned_get_url(storage, key: str | None) -> str | None:
+    if not key:
+        return None
+    try:
+        return storage.presigned_get(key, expires_in=GET_URL_EXPIRES_IN_SECONDS)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail="Storage service is unavailable.") from error
+
+
+def _commit_or_503(session: Session, detail: str = "Unable to save changes right now.") -> None:
+    try:
+        session.commit()
+    except Exception as error:
+        session.rollback()
+        raise HTTPException(status_code=503, detail=detail) from error
+
+
+def _upload_reservations_today(
+    session: Session, user_id: UUID, day_start: datetime, next_day: datetime
+) -> int:
+    reserved_today = session.scalar(
+        select(func.count())
+        .select_from(ClipUploadReservation)
+        .where(
+            ClipUploadReservation.user_id == user_id,
+            ClipUploadReservation.created_at >= day_start,
+            ClipUploadReservation.created_at < next_day,
+        )
+    )
+    has_reservation = exists(
+        select(ClipUploadReservation.id).where(ClipUploadReservation.clip_id == Clip.id)
+    )
+    legacy_today = session.scalar(
+        select(func.count())
+        .select_from(Clip)
+        .where(
+            Clip.author_id == user_id,
+            Clip.created_at >= day_start,
+            Clip.created_at < next_day,
+            ~has_reservation,
+        )
+    )
+    return (reserved_today or 0) + (legacy_today or 0)
+
+
 def _find_visible_ready_clip(session: Session, user: User, sha256: str) -> Clip | None:
     visibility = or_(Clip.author_id == user.id, Clip.is_public.is_(True))
     return session.scalar(
         select(Clip)
-        .where(Clip.sha256 == sha256, Clip.status == "ready", visibility)
+        .where(
+            Clip.sha256 == sha256,
+            Clip.status == "ready",
+            Clip.is_hidden.is_(False),
+            Clip.is_deleting.is_(False),
+            visibility,
+        )
         .order_by(Clip.created_at.desc(), Clip.id.desc())
         .limit(1)
     )
@@ -207,16 +267,10 @@ def upload_url(
     try:
         session.execute(select(User.id).where(User.id == user.id).with_for_update())
         day_start, next_day = _utc_day_bounds()
-        reservations_today = session.scalar(
-            select(func.count())
-            .select_from(Clip)
-            .where(
-                Clip.author_id == user.id,
-                Clip.created_at >= day_start,
-                Clip.created_at < next_day,
-            )
+        reservations_today = _upload_reservations_today(
+            session, user.id, day_start, next_day
         )
-        if (reservations_today or 0) >= DAILY_UPLOAD_RESERVATION_LIMIT:
+        if reservations_today >= DAILY_UPLOAD_RESERVATION_LIMIT:
             retry_after = max(1, int((next_day - datetime.now(UTC)).total_seconds()))
             session.rollback()
             raise HTTPException(
@@ -242,6 +296,8 @@ def upload_url(
             source_size_bytes=payload.file_size,
         )
         session.add(clip)
+        session.flush()
+        session.add(ClipUploadReservation(user_id=user.id, clip_id=clip_id))
         storage = request.app.state.storage
         multipart_upload_id = None
         try:
@@ -383,6 +439,147 @@ def complete_clip(
 
 
 @router.get(
+    "",
+    response_model=ClipLibraryResponse,
+    responses=problem_responses(422),
+    openapi_extra={"security": [{"accessTokenCookie": []}, {}]},
+)
+def list_clips(
+    session: Annotated[Session, Depends(get_db)],
+    source_type: Literal["anime", "movie", "game"] | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    visibility = [
+        Clip.is_public.is_(True),
+        Clip.status == "ready",
+        Clip.is_hidden.is_(False),
+        Clip.is_deleting.is_(False),
+    ]
+    if source_type is not None:
+        visibility.append(Clip.source_type == source_type)
+    total = session.scalar(select(func.count()).select_from(Clip).where(*visibility)) or 0
+    clips = session.scalars(
+        select(Clip)
+        .where(*visibility)
+        .order_by(Clip.created_at.desc(), Clip.id.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return ClipLibraryResponse(
+        items=[
+            ClipSummary(
+                id=clip.id,
+                title=clip.title,
+                source_type=clip.source_type,
+                original_lang=clip.original_lang,
+                target_lang=clip.target_lang,
+                duration_ms=clip.duration_ms,
+                created_at=clip.created_at,
+            )
+            for clip in clips
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.put(
+    "/{clip_id}/publication",
+    response_model=ClipPublicationResponse,
+    responses=problem_responses(401, 403, 404, 422),
+    openapi_extra={"security": [{"accessTokenCookie": []}]},
+)
+def set_clip_publication(
+    clip_id: UUID,
+    payload: ClipPublicationRequest,
+    session: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    clip = session.scalar(
+        select(Clip)
+        .where(
+            Clip.id == clip_id,
+            Clip.author_id == user.id,
+            Clip.is_deleting.is_(False),
+        )
+        .with_for_update()
+    )
+    if clip is None:
+        session.rollback()
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    clip.is_public = payload.is_public
+    _commit_or_503(session)
+    return ClipPublicationResponse(id=clip.id, is_public=clip.is_public)
+
+
+@router.get(
+    "/{clip_id}/details",
+    response_model=ClipDetailResponse,
+    responses=problem_responses(401, 404, 422, 503),
+    openapi_extra={"security": [{"accessTokenCookie": []}, {}]},
+)
+def get_clip_details(
+    clip_id: UUID,
+    request: Request,
+    session: Annotated[Session, Depends(get_db)],
+    user: Annotated[User | None, Depends(get_optional_user)],
+):
+    clip = session.get(Clip, clip_id)
+    if clip is None or clip.is_deleting:
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    is_owner = user is not None and clip.author_id == user.id
+    is_public_ready = (
+        clip.is_public
+        and clip.status == "ready"
+        and not clip.is_hidden
+        and not clip.is_deleting
+    )
+    if not is_owner and not is_public_ready:
+        raise HTTPException(status_code=404, detail="Clip not found.")
+
+    storage = request.app.state.storage
+    public_dubs = session.scalars(
+        select(DubSession)
+        .where(
+            DubSession.clip_id == clip.id,
+            DubSession.is_public.is_(True),
+            DubSession.status == "ready",
+            DubSession.is_hidden.is_(False),
+            DubSession.is_deleting.is_(False),
+        )
+        .order_by(DubSession.created_at.desc(), DubSession.id.desc())
+    ).all()
+    return ClipDetailResponse(
+        id=clip.id,
+        title=clip.title,
+        status=clip.status,
+        duration_ms=clip.duration_ms,
+        error_message=clip.error_message if is_owner else None,
+        source_type=clip.source_type,
+        original_lang=clip.original_lang,
+        target_lang=clip.target_lang,
+        is_public=clip.is_public,
+        is_hidden=clip.is_hidden,
+        created_at=clip.created_at,
+        video_url=_presigned_get_url(storage, clip.video_key),
+        thumbnail_url=_presigned_get_url(storage, clip.thumbnail_key),
+        public_dubs=[
+            PublicDubSummary(
+                id=dub.id,
+                target_lang=dub.target_lang,
+                selected_role=dub.selected_role,
+                sync_mode=dub.sync_mode,
+                created_at=dub.created_at,
+                result_video_url=_presigned_get_url(storage, dub.result_video_key),
+            )
+            for dub in public_dubs
+        ],
+    )
+
+
+@router.get(
     "/{clip_id}",
     response_model=ClipStatusResponse,
     responses=problem_responses(401, 404, 422),
@@ -393,10 +590,125 @@ def get_clip(
     session: Annotated[Session, Depends(get_db)],
     user: Annotated[User | None, Depends(get_optional_user)],
 ):
-    visibility = Clip.is_public.is_(True) & (Clip.status == "ready")
+    visibility = (
+        Clip.is_public.is_(True)
+        & (Clip.status == "ready")
+        & Clip.is_hidden.is_(False)
+    )
     if user is not None:
         visibility = or_(visibility, Clip.author_id == user.id)
-    clip = session.scalar(select(Clip).where(Clip.id == clip_id, visibility))
+    clip = session.scalar(
+        select(Clip).where(
+            Clip.id == clip_id,
+            Clip.is_deleting.is_(False),
+            visibility,
+        )
+    )
     if clip is None:
         raise HTTPException(status_code=404, detail="Clip not found.")
     return _clip_response(clip)
+
+
+@router.delete(
+    "/{clip_id}",
+    response_model=ClipDeleteResponse,
+    responses=problem_responses(401, 403, 404, 409, 422, 503),
+    openapi_extra={"security": [{"accessTokenCookie": []}]},
+)
+def delete_clip(
+    clip_id: UUID,
+    request: Request,
+    session: Annotated[Session, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    try:
+        clip = session.scalar(
+            select(Clip)
+            .where(Clip.id == clip_id, Clip.author_id == user.id)
+            .with_for_update()
+        )
+        if clip is None:
+            session.rollback()
+            raise HTTPException(status_code=404, detail="Clip not found.")
+        if not clip.is_deleting:
+            if clip.status == "processing":
+                session.rollback()
+                raise HTTPException(
+                    status_code=409, detail="A clip being processed cannot be deleted."
+                )
+            rendering_sessions = session.scalar(
+                select(func.count())
+                .select_from(DubSession)
+                .where(
+                    DubSession.clip_id == clip_id,
+                    DubSession.status == "rendering",
+                )
+            )
+            if (rendering_sessions or 0) > 0:
+                session.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail="A clip with rendering dub sessions cannot be deleted.",
+                )
+            foreign_sessions = session.scalar(
+                select(func.count())
+                .select_from(DubSession)
+                .where(
+                    DubSession.clip_id == clip_id,
+                    DubSession.user_id != clip.author_id,
+                )
+            )
+            if (foreign_sessions or 0) > 0:
+                clip.is_public = False
+                _commit_or_503(session)
+                return ClipDeleteResponse(id=clip_id, outcome="hidden")
+
+        keys = [
+            clip.source_key,
+            clip.video_key,
+            clip.background_audio_key,
+            clip.vocals_audio_key,
+            clip.thumbnail_key,
+        ]
+        keys.extend(
+            session.scalars(
+                select(DubSession.result_video_key).where(
+                    DubSession.clip_id == clip_id,
+                    DubSession.result_video_key.is_not(None),
+                )
+            ).all()
+        )
+        keys.extend(
+            session.scalars(
+                select(DubTake.audio_key).where(DubTake.clip_id == clip_id)
+            ).all()
+        )
+        clip.is_deleting = True
+        _commit_or_503(session)
+    except HTTPException:
+        raise
+    except Exception as error:
+        session.rollback()
+        raise HTTPException(
+            status_code=503, detail="Unable to begin clip deletion right now."
+        ) from error
+
+    try:
+        delete_keys_idempotent(request.app.state.storage, keys)
+    except StorageUnavailableError as error:
+        raise HTTPException(
+            status_code=503, detail="Storage service is unavailable."
+        ) from error
+
+    try:
+        session.execute(delete(DubSession).where(DubSession.clip_id == clip_id))
+        session.execute(delete(Clip).where(Clip.id == clip_id))
+        _commit_or_503(session)
+    except HTTPException:
+        raise
+    except Exception as error:
+        session.rollback()
+        raise HTTPException(
+            status_code=503, detail="Unable to complete clip deletion right now."
+        ) from error
+    return ClipDeleteResponse(id=clip_id, outcome="deleted")

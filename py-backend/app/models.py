@@ -18,6 +18,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -39,6 +40,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(Text, nullable=False)
     email: Mapped[str] = mapped_column(Text, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
@@ -103,6 +105,8 @@ class Clip(Base):
     )
     error_message: Mapped[str | None] = mapped_column(Text)
     is_public: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    is_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    is_deleting: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     sha256: Mapped[str | None] = mapped_column(String(64))
     source_key: Mapped[str] = mapped_column(Text, nullable=False)
     source_content_type: Mapped[str | None] = mapped_column(Text)
@@ -203,6 +207,8 @@ class DubSession(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
     result_video_key: Mapped[str | None] = mapped_column(Text)
     is_public: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    is_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    is_deleting: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
@@ -244,4 +250,143 @@ class DubTake(Base):
         nullable=False,
         server_default=text("now()"),
         onupdate=func.now(),
+    )
+
+
+class ClipUploadReservation(Base):
+    __tablename__ = "clip_upload_reservations"
+    __table_args__ = (
+        UniqueConstraint("clip_id", name="uq_clip_upload_reservations_clip"),
+        ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            ondelete="CASCADE",
+            name="fk_clip_upload_reservations_user",
+        ),
+        ForeignKeyConstraint(
+            ["clip_id"],
+            ["clips.id"],
+            ondelete="SET NULL",
+            name="fk_clip_upload_reservations_clip",
+        ),
+        Index(
+            "ix_clip_upload_reservations_user_created",
+            "user_id",
+            desc("created_at"),
+        ),
+    )
+
+    id: Mapped[UUIDValue] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    user_id: Mapped[UUIDValue] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    clip_id: Mapped[UUIDValue | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class Complaint(Base):
+    __tablename__ = "complaints"
+    __table_args__ = (
+        CheckConstraint(
+            "target_type IN ('clip', 'dub_session')", name="ck_complaints_target_type"
+        ),
+        CheckConstraint(
+            "category IN ('copyright', 'inappropriate', 'spam', 'other')",
+            name="ck_complaints_category",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'resolved', 'rejected')", name="ck_complaints_status"
+        ),
+        CheckConstraint(
+            "comment IS NULL OR char_length(comment) <= 1000",
+            name="ck_complaints_comment_length",
+        ),
+        CheckConstraint(
+            "category <> 'other' OR (comment IS NOT NULL AND btrim(comment) <> '')",
+            name="ck_complaints_other_comment_required",
+        ),
+        ForeignKeyConstraint(
+            ["reporter_id"], ["users.id"], ondelete="RESTRICT", name="fk_complaints_reporter"
+        ),
+        ForeignKeyConstraint(
+            ["closed_by_admin_id"],
+            ["users.id"],
+            ondelete="RESTRICT",
+            name="fk_complaints_closed_by_admin",
+        ),
+        Index(
+            "ix_complaints_created",
+            desc("created_at"),
+            desc("id"),
+        ),
+        Index(
+            "ix_complaints_reporter_created",
+            "reporter_id",
+            desc("created_at"),
+            desc("id"),
+        ),
+        Index(
+            "uq_complaints_open_reporter_target",
+            "reporter_id",
+            "target_type",
+            "target_id",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+        ),
+    )
+
+    id: Mapped[UUIDValue] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    reporter_id: Mapped[UUIDValue] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[UUIDValue] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    category: Mapped[str] = mapped_column(String(16), nullable=False)
+    comment: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'open'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by_admin_id: Mapped[UUIDValue | None] = mapped_column(PG_UUID(as_uuid=True))
+
+
+class AdminAuditLog(Base):
+    __tablename__ = "admin_audit_log"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('hide', 'unhide', 'close_complaint')",
+            name="ck_admin_audit_log_action",
+        ),
+        CheckConstraint(
+            "target_type IN ('clip', 'dub_session', 'complaint')",
+            name="ck_admin_audit_log_target_type",
+        ),
+        CheckConstraint("btrim(reason) <> ''", name="ck_admin_audit_log_reason_not_blank"),
+        ForeignKeyConstraint(
+            ["admin_id"], ["users.id"], ondelete="RESTRICT", name="fk_admin_audit_log_admin"
+        ),
+        Index(
+            "ix_admin_audit_log_created",
+            desc("created_at"),
+            desc("id"),
+        ),
+    )
+
+    id: Mapped[UUIDValue] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    admin_id: Mapped[UUIDValue] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[UUIDValue] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    old_value: Mapped[object] = mapped_column(JSONB, nullable=False)
+    new_value: Mapped[object] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

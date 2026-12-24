@@ -10,9 +10,31 @@ EXPECTED_OPERATIONS = {
     ("/api/auth/register", "post"): "register_api_auth_register_post",
     ("/api/auth/login", "post"): "login_api_auth_login_post",
     ("/api/auth/me", "get"): "me_api_auth_me_get",
+    ("/api/clips", "get"): "list_clips_api_clips_get",
     ("/api/clips/{clip_id}", "get"): "get_clip_api_clips__clip_id__get",
+    ("/api/clips/{clip_id}/details", "get"): (
+        "get_clip_details_api_clips__clip_id__details_get"
+    ),
+    ("/api/clips/{clip_id}", "delete"): "delete_clip_api_clips__clip_id__delete",
+    ("/api/clips/{clip_id}/publication", "put"): (
+        "set_clip_publication_api_clips__clip_id__publication_put"
+    ),
     ("/api/clips/upload-url", "post"): "upload_url_api_clips_upload_url_post",
     ("/api/clips/{clip_id}/complete", "post"): "complete_clip_api_clips__clip_id__complete_post",
+    ("/api/dub-sessions/{session_id}", "delete"): (
+        "delete_dub_session_api_dub_sessions__session_id__delete"
+    ),
+    ("/api/complaints", "post"): "create_complaint_api_complaints_post",
+    ("/api/admin/complaints", "get"): "list_admin_complaints_api_admin_complaints_get",
+    ("/api/admin/complaints/{complaint_id}", "get"): (
+        "get_admin_complaint_api_admin_complaints__complaint_id__get"
+    ),
+    ("/api/admin/complaints/{complaint_id}/close", "post"): (
+        "close_admin_complaint_api_admin_complaints__complaint_id__close_post"
+    ),
+    ("/api/admin/moderation/{target_type}/{target_id}", "put"): (
+        "moderate_target_api_admin_moderation__target_type___target_id__put"
+    ),
 }
 
 
@@ -71,6 +93,84 @@ def test_openapi_describes_cookie_auth_and_endpoint_contracts():
     clip = paths["/api/clips/{clip_id}"]["get"]
     assert clip["security"] == [{"accessTokenCookie": []}, {}]
     assert clip["parameters"][0]["schema"]["format"] == "uuid"
+    assert clip["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ClipStatusResponse"
+    }
+
+    details = paths["/api/clips/{clip_id}/details"]["get"]
+    assert details["security"] == [{"accessTokenCookie": []}, {}]
+    assert details["parameters"][0]["schema"]["format"] == "uuid"
+    assert details["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ClipDetailResponse"
+    }
+
+    library = paths["/api/clips"]["get"]
+    assert library["security"] == [{"accessTokenCookie": []}, {}]
+    library_params = {param["name"]: param for param in library["parameters"]}
+    assert set(library_params) == {"source_type", "limit", "offset"}
+    library_responses = library["responses"]["200"]
+    assert library_responses["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ClipLibraryResponse"
+    }
+
+    publication = paths["/api/clips/{clip_id}/publication"]["put"]
+    assert publication["security"] == [{"accessTokenCookie": []}]
+    assert publication["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ClipPublicationRequest"
+    }
+    assert publication["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ClipPublicationResponse"
+    }
+
+    clip_delete = paths["/api/clips/{clip_id}"]["delete"]
+    assert clip_delete["security"] == [{"accessTokenCookie": []}]
+    assert clip_delete["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ClipDeleteResponse"
+    }
+    for status in ("401", "403", "404", "409", "503"):
+        assert status in clip_delete["responses"]
+
+    dub_delete = paths["/api/dub-sessions/{session_id}"]["delete"]
+    assert dub_delete["security"] == [{"accessTokenCookie": []}]
+    assert dub_delete["responses"]["204"]
+    for status in ("401", "403", "404", "409", "503"):
+        assert status in dub_delete["responses"]
+
+    complaint_create = paths["/api/complaints"]["post"]
+    assert complaint_create["security"] == [{"accessTokenCookie": []}]
+    assert complaint_create["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ComplaintCreateRequest"
+    }
+    for status in ("200", "201"):
+        assert complaint_create["responses"][status]["content"]["application/json"][
+            "schema"
+        ] == {"$ref": "#/components/schemas/ComplaintReceipt"}
+    for status in ("401", "403", "404", "422", "429"):
+        assert status in complaint_create["responses"]
+
+    admin_complaints = paths["/api/admin/complaints"]["get"]
+    assert admin_complaints["security"] == [{"accessTokenCookie": []}]
+    assert admin_complaints["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/AdminComplaintListResponse"
+    }
+    admin_detail = paths["/api/admin/complaints/{complaint_id}"]["get"]
+    assert admin_detail["security"] == [{"accessTokenCookie": []}]
+    assert admin_detail["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/AdminComplaintResponse"
+    }
+    admin_close = paths["/api/admin/complaints/{complaint_id}/close"]["post"]
+    assert admin_close["security"] == [{"accessTokenCookie": []}]
+    assert admin_close["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ComplaintCloseRequest"
+    }
+    moderation = paths["/api/admin/moderation/{target_type}/{target_id}"]["put"]
+    assert moderation["security"] == [{"accessTokenCookie": []}]
+    assert moderation["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ModerationRequest"
+    }
+    assert moderation["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ModerationResponse"
+    }
 
     upload_url = paths["/api/clips/upload-url"]["post"]
     assert upload_url["security"] == [{"accessTokenCookie": []}]
@@ -113,6 +213,32 @@ def test_openapi_describes_cookie_auth_and_endpoint_contracts():
         "parts",
         "expires_in",
     }
+    for request_schema in (
+        "ClipPublicationRequest",
+        "ComplaintCreateRequest",
+        "ComplaintCloseRequest",
+        "ModerationRequest",
+    ):
+        assert schemas[request_schema]["additionalProperties"] is False
+    for response_schema in (
+        "ClipSummary",
+        "ClipDetailResponse",
+        "ClipLibraryResponse",
+        "PublicDubSummary",
+        "ComplaintReceipt",
+        "AdminComplaintResponse",
+        "ModerationResponse",
+    ):
+        properties = set(schemas[response_schema]["properties"])
+        assert not properties & {
+            "source_key",
+            "video_key",
+            "thumbnail_key",
+            "result_video_key",
+            "background_audio_key",
+            "vocals_audio_key",
+            "object_key",
+        }
 
 
 def test_committed_openapi_snapshot_matches_the_application_schema():

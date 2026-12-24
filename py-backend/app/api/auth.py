@@ -147,6 +147,12 @@ def get_current_user(user: Annotated[User | None, Depends(get_optional_user)]) -
     return user
 
 
+def get_current_admin(user: Annotated[User, Depends(get_current_user)]) -> User:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Administrator access is required.")
+    return user
+
+
 @router.post(
     "/register",
     response_model=UserResponse,

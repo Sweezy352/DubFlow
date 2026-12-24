@@ -28,15 +28,18 @@
 
 ### 2.3. База данных (PostgreSQL)
 * Все PK — `uuid NOT NULL DEFAULT gen_random_uuid()`. Все даты — `timestamptz NOT NULL DEFAULT now()`; приложение и соединения работают в UTC. Это хранит момент времени независимо от отображаемой timezone.
-* `users`: `id`, `username` (NOT NULL, unique), `email` (NOT NULL, unique), `password_hash` (NOT NULL), `created_at` (NOT NULL).
-* `clips`: `id`, `author_id` (NOT NULL), `title` (NOT NULL), `source_type` (NOT NULL: `anime`/`movie`/`game`), `original_lang` (NOT NULL), `target_lang` (NOT NULL), `duration_ms`, `status` (NOT NULL: `uploading`/`processing`/`ready`/`failed`), `error_message`, `is_public` (NOT NULL), `sha256`, `source_key` (NOT NULL), `video_key`, `background_audio_key`, `vocals_audio_key`, `thumbnail_key`, `created_at` (NOT NULL).
-  * Defaults: `status='uploading'`, `is_public=false`, `created_at=now()`. `duration_ms`, trusted `sha256`, `error_message` and processed object keys are nullable until known; a supplied duration must be positive. SHA-256 index is non-unique; visibility-aware deduplication remains application logic.
+* `users`: `id`, `username` (NOT NULL, unique), `email` (NOT NULL, unique), `password_hash` (NOT NULL), `is_admin` (NOT NULL, default `false`), `created_at` (NOT NULL).
+* `clips`: `id`, `author_id` (NOT NULL), `title` (NOT NULL), `source_type` (NOT NULL: `anime`/`movie`/`game`), `original_lang` (NOT NULL), `target_lang` (NOT NULL), `duration_ms`, `status` (NOT NULL: `uploading`/`processing`/`ready`/`failed`), `error_message`, `is_public` (NOT NULL), `is_hidden` (NOT NULL, default `false` — отдельное скрытие администратором), `is_deleting` (NOT NULL, default `false` — пометка незавершённого удаления), `sha256`, `source_key` (NOT NULL), `video_key`, `background_audio_key`, `vocals_audio_key`, `thumbnail_key`, `created_at` (NOT NULL).
+  * Defaults: `status='uploading'`, `is_public=false`, `is_hidden=false`, `is_deleting=false`, `created_at=now()`. `duration_ms`, trusted `sha256`, `error_message` and processed object keys are nullable until known; a supplied duration must be positive. SHA-256 index is non-unique; visibility-aware deduplication remains application logic.
+* `clip_upload_reservations`: `id`, `user_id` (NOT NULL), `clip_id` (nullable; при физическом удалении клипа становится NULL), `created_at` (NOT NULL). Учитывает израсходованные слоты суточной квоты загрузок и сохраняется после физического удаления клипа; миграция заполняет резервирования из существующих `clips`. Квота считается по резервированиям и ещё не учтённым legacy-строкам `clips`, чтобы не ослабить существующие данные.
 * `clip_segments`: `id`, `clip_id` (NOT NULL), `order_index` (NOT NULL), `source_start_ms`/`source_end_ms` (NOT NULL), `start_ms`/`end_ms` (NOT NULL), `speaker_label`, `original_text`.
   * `source_*` — время в исходнике; `start_ms`/`end_ms` — время в нарезанном клипе (по нему работают плеер, запись и рендер).
   * Unique (`clip_id`, `order_index`); `order_index >= 0`, `source_end_ms > source_start_ms`, `end_ms > start_ms`. `speaker_label` и `original_text` nullable до диаризации и ASR.
 * `clip_translations`: `id`, `segment_id` (NOT NULL), `lang_code` (NOT NULL), `translated_text` (NOT NULL); unique (`segment_id`, `lang_code`).
-* `dub_sessions`: `id`, `clip_id` (NOT NULL), `user_id` (NOT NULL), `target_lang` (NOT NULL), `selected_role` (`speaker_label` или NULL = все), `sync_mode` (NOT NULL: `timed`/`free`), `status` (NOT NULL: `draft`/`rendering`/`ready`/`failed`), `error_message`, `result_video_key`, `is_public` (NOT NULL), `created_at` (NOT NULL).
-  * Defaults: `sync_mode='timed'`, `status='draft'`, `is_public=false`, `created_at=now()`.
+* `dub_sessions`: `id`, `clip_id` (NOT NULL), `user_id` (NOT NULL), `target_lang` (NOT NULL), `selected_role` (`speaker_label` или NULL = все), `sync_mode` (NOT NULL: `timed`/`free`), `status` (NOT NULL: `draft`/`rendering`/`ready`/`failed`), `error_message`, `result_video_key`, `is_public` (NOT NULL), `is_hidden` (NOT NULL, default `false` — отдельное скрытие администратором), `is_deleting` (NOT NULL, default `false` — пометка незавершённого удаления), `created_at` (NOT NULL).
+  * Defaults: `sync_mode='timed'`, `status='draft'`, `is_public=false`, `is_hidden=false`, `is_deleting=false`, `created_at=now()`.
+* `complaints`: `id`, `reporter_id` (NOT NULL), `target_type` (`clip`/`dub_session`), `target_id` (NOT NULL, без FK, чтобы жалоба сохранялась после удаления объекта), `category` (`copyright`/`inappropriate`/`spam`/`other`), `comment` (до 1000 символов; обязателен для `other`), `status` (`open`/`resolved`/`rejected`, default `open`), `created_at` (NOT NULL), `closed_at`, `closed_by_admin_id`. Частичный unique-индекс не допускает более одной жалобы `open` одного заявителя на один объект; после закрытия можно подать новую. В MVP жалобы автоматически не удаляются.
+* `admin_audit_log`: `id`, `admin_id` (NOT NULL), `action`, `target_type`, `target_id`, `reason`, `old_value`, `new_value`, `created_at` (NOT NULL). Журнал только на добавление; записи не изменяются и не удаляются через API; в MVP автоматически не чистятся.
 * `dub_takes`: `id`, `session_id` (NOT NULL), `clip_id` (NOT NULL), `segment_id` (NOT NULL), `audio_key` (NOT NULL), `duration_ms`, `updated_at` (NOT NULL); unique (`session_id`, `segment_id`). `duration_ms` nullable до проверки аудио и положительно, если задан; приложение обновляет `updated_at` при изменении.
   * Для гарантии, что сегмент принадлежит клипу сессии, уникальны пары (`id`, `clip_id`) в `dub_sessions` и `clip_segments`; составные FK (`session_id`, `clip_id`) и (`segment_id`, `clip_id`) из `dub_takes` ссылаются на эти пары.
 * Статусы, языки, `source_type` и `sync_mode` ограничены DB `CHECK`: `original_lang` — `ja`/`en`/`ru`/`ko`/`zh`; `target_lang` и `lang_code` — `ru`/`en`; остальные множества перечислены в соответствующих полях выше. Для ненулевых длительностей действует `CHECK (> 0)`.
@@ -83,11 +86,21 @@
 * **DoD:** у каждого сегмента есть `original_text` и перевод; новый язык не перенарезает видео; повторный запрос не создаёт дубликатов.
 
 ### F5. Библиотека сцен и чужие дубли
-* Публичные сцены (`is_public = true`, `status = ready`), фильтр по `source_type`, пагинация.
-* Страница сцены с публичными готовыми дублями (`is_public = true`, `status = ready`).
-* Владелец может менять `is_public` и удалить клип или дубль (вместе с объектами в S3). Если у клипа есть чужие дубли, удаление только снимает клип с публикации (`is_public = false`); запись клипа и его объекты сохраняются.
-* Кнопка «Пожаловаться» и скрытие сцены администратором (пользователи загружают чужой контент).
-* **DoD:** другой пользователь видит обработанную сцену, смотрит чужой дубль и создаёт свою `dub_session` без повторной ML-обработки; приватное не видно.
+* Публичные сцены (`is_public = true`, `status = ready`, `is_hidden = false`, `is_deleting = false`), фильтр по `source_type`, пагинация 20 по умолчанию / максимум 100, порядок `created_at DESC, id DESC`. Гость может просматривать библиотеку; скрытые, приватные и неготовые строки не попадают в выдачу, total или пагинацию.
+* Страница сцены с публичными готовыми дублями (`is_public = true`, `status = ready`, `is_hidden = false`, `is_deleting = false`). Владелец видит свою сцену в любом статусе; остальные — только публичную `ready` и не скрытую; приватные/неготовые/скрытые/неизвестные ID дают эквивалентный `404`.
+* Presigned GET-ссылки (TTL 1 час) выдаются только после проверки прав: `video_url`/`thumbnail_url` для обработанных объектов сцены и `result_video_url` для публичных готовых дублей; `object_key` не возвращаются. Скрытый администратором объект не виден другим и не получает новых ссылок; скрытие администратором хранится в `is_hidden`, отдельно от `is_public`, и владелец не может его снять.
+* Владелец может менять `is_public` в любом статусе через отдельный endpoint; каталог всё равно показывает только `ready`. Только владелец может публиковать/снимать с публикации; чужие и отсутствующие ID дают эквивалентный `404`.
+* Владелец может удалить дубль (только свою `dub_session`), кроме статуса `rendering` (`409`). Удаляются объект результата и все `dub_takes.audio_key`, затем строка сессии (takes каскадно); клип и чужие сессии не затрагиваются.
+* Владелец может удалить клип, кроме `status = processing` или наличия сессии в `rendering` (`409`). Если на клипе есть чужие дубли, физическое удаление запрещено: клип только снимается с публикации (`is_public = false`), все строки и S3-объекты сохраняются, ответ явно сообщает, что клип скрыт, а не удалён. Без чужих дублей удаляются все известные S3-объекты клипа и его сессий/takes и строки БД с соблюдением FK.
+* Удаление использует двухшаговую пометку без outbox: транзакцией выставляется `is_deleting = true` (объект сразу исчезает из выдачи и не получает ссылки), затем идемпотентно удаляются S3-объекты (отсутствующие считаются уже удалёнными), затем транзакцией удаляются строки БД. Любая ошибка S3/БД возвращает RFC 9457 `503` без ложного успеха; повторный вызов продолжает очистку. Список ключей строится только из БД и дедуплицируется.
+* Физическое удаление клипа не освобождает слот суточной квоты загрузок: резервирование сохраняется в `clip_upload_reservations`.
+* Кнопка «Пожаловаться» и скрытие сцены администратором (пользователи загружают чужой контент):
+  * Жалобы доступны только авторизованным пользователям, только на публичные `ready` не скрытые и не удаляемые `clip` или `dub_session`, и не на собственный объект (своя публичная цель — `403`). Приватный, скрытый, неготовый или несуществующий объект даёт одинаковый `404`.
+  * Поля жалобы: `category` (`copyright`/`inappropriate`/`spam`/`other`) и `comment` до 1000 символов; для `other` комментарий обязателен. Пока у заявителя есть `open`-жалоба на этот объект, повторная не создаётся и возвращается существующая; после `resolved`/`rejected` можно подать новую. Заявитель не видит статус, историю и не может отозвать жалобу. Статусы: `open`, `resolved`, `rejected`. Лимит — 10 новых жалоб в час на пользователя; уведомлений нет. Заявителю не раскрываются жалобы и личность других заявителей.
+  * Администратор определяется только полем `users.is_admin` (назначается локальной CLI-командой, не через API); без admin-флага административные endpoints возвращают `403`, без аутентификации — `401`.
+  * Администратор может просматривать список/детали жалоб (пагинация 20/100, новые первыми), скрывать/возвращать клип или дубль (`is_hidden`), закрывать `open`-жалобу в `resolved` или `rejected`. Удаления контента администратором нет.
+  * Действия скрытия/возврата обратимы; каждое изменение состояния пишется в append-only `admin_audit_log`: администратор, время, действие, тип/ID объекта, причина, старое и новое значение. Причина обязательна. Жалобы и журнал в MVP автоматически не удаляются.
+* **DoD:** другой пользователь видит обработанную сцену, смотрит чужой дубль и создаёт свою `dub_session` без повторной ML-обработки; приватное и скрытое не видно.
 
 ### F6. Плеер и порепликовая запись
 * `POST /api/dub-sessions` (`clip_id`, `target_lang`, роль, `sync_mode`).
@@ -115,7 +128,7 @@
 
 ## 5. Ограничения и нецели (Out of Scope для MVP)
 * **Методология:** строгий TDD по `SKILL.md`.
-* **Авторские права:** пользователь сам загружает фрагмент (BYO-clip), парсинга YouTube и стримингов нет. Это не снимает вопрос о правах на публичную публикацию: правила и порядок жалоб нужно определить до запуска.
+* **Авторские права:** пользователь сам загружает фрагмент (BYO-clip), парсинга YouTube и стримингов нет. Пользователи могут жаловаться на публичные сцены и дубли; администратор может скрыть/вернуть контент и закрыть жалобу по правилам F5. Порядок жалоб и модерации определён в F5.
 * **Вне MVP:** TTS, нейросетевой липсинк, лайки и комментарии, комнаты в реальном времени, восстановление пароля.
 
 ## 6. Технический стек

@@ -1,7 +1,12 @@
 # DubFlow — ход разработки
 
 ## 1. Текущая задача и статус
-- T1.1 реализована, review завершён: пользователь подтвердил стандартный MIME-минимум (mp4/webm/mkv), suggestion-only dedup с `force_upload`, контракты upload-url/complete и миграцию с компенсацией очереди без durable outbox.
+- Проверка T1.2 по `OPENCODE_REPORT.md` завершена с review-fix: закрыта утечка `error_message` публичного ready-клипа в scene details; regression test подтвердил падение до исправления. После исправления library suite — `4 passed` (1 известное Starlette/httpx warning), полный `make test` — Ruff passed, pytest `59 passed` (1 то же warning), Vitest `5 passed`, Biome, TypeScript и Next production build прошли. T1.3/T2.x/T3.x не начаты; коммита нет.
+- Подтверждено пользователем: жалобы только авторизованные на публичные `ready` clip/dub_session, не на свои; категории `copyright`/`inappropriate`/`spam`/`other`, комментарий до 1000 символов (обязателен для `other`); приватный/несуществующий объект — одинаковый `404`.
+- Жалобы: одна `open` на заявителя+объект (повтор возвращает существующую), после закрытия можно новую; статусы `open`/`resolved`/`rejected`; заявитель не видит статус/историю и не отзывает; лимит 10 новых жалоб в час; уведомлений нет; жалобы не чистятся автоматически.
+- Админ: `users.is_admin` новой миграцией, назначается локальной CLI-командой (не API); доступны список/детали жалоб, скрыть/вернуть clip/dub, закрыть жалобу; удаления контента админом нет. Скрытие — отдельные `is_hidden`, не `is_public`; владелец не снимает; скрытое не видно другим и не получает новых ссылок; действия обратимы; append-only `admin_audit_log` (кто, когда, действие, объект, причина, old/new).
+- F5: `is_public` можно менять в любом статусе (каталог только `ready`); presigned GET TTL 1ч для видео/миниатюры сцены и public ready dub result, без `object_key`; удаление при `processing`/`rendering` — `409`; клип с чужими дубами только снимается с публикации; удаление — транзакционная пометка `is_deleting`, затем идемпотентное удаление S3, затем БД, при ошибке `503` и retry; удаление не освобождает суточную квоту — новая таблица `clip_upload_reservations` с миграцией и backfill.
+- `SPEC.md` обновлён под подтверждённые решения (permission пользователя); показан diff. Red-тесты T1.2 написаны: `test_t12_library.py`, `test_t12_deletion.py`, `test_t12_complaints.py`, `test_t12_admin.py`, расширены schema/OpenAPI contract tests. Red-этап подтверждён: команда pytest завершилась `22 failed, 5 passed, 1 warning, 1 error` — отсутствовали новые колонки/таблицы/миграция (`clips.is_hidden`, `complaints`, `clip_upload_reservations`) и OpenAPI operations; teardown error был следствием aborted transaction из-за отсутствующей колонки. Для сохранения точного T1.1 контракта `GET /api/clips/{clip_id}` (status-only) детали вынесены в отдельный `GET /api/clips/{clip_id}/details`; T1.2 integration-тесты обновлены под этот путь. Реализованы migration 0003, library/details/publication/deletion/complaints/admin routes и admin CLI. Targeted backend зелёный прогон: `26 passed, 1 deselected, 1 warning`; Ruff замечания исправлены. `make openapi` обновил snapshot; frontend contracts/mocks/contract tests расширены новыми routes, targeted Vitest `src/openapi-contract.test.ts` — `4 passed`, Biome/TypeScript без ошибок. Полный `make test` — exit 0: Ruff `All checks passed!`; pytest `59 passed, 1 warning` (Starlette/httpx); Vitest `2 files / 5 tests passed`; Biome 12 files без замечаний; `tsc --noEmit` и Next production build прошли. Slow/ML real-model тесты не запускались; коммит не создан. Затем review обнаружил и исправил утечку `error_message` в публичных scene details; post-fix regression и полный `make test` прошли.
 - Review T1.1 выявил и исправил существенное расхождение со SPEC: непроверенный клиентский SHA-256 больше не записывается в `clips.sha256`, зарезервированное для доверенного хэша воркера. Новые ожидания тестов сначала дали 2 ожидаемых падения, после исправления оба regression tests прошли. Подсказка продолжает использоваться только для немедленного visibility-aware dedup.
 - Добавлены integration tests `tests/integration/test_clip_upload.py` для upload-url, multipart, complete, quota, dedup visibility, GET visibility и отказов S3/очереди. Красный этап TDD подтверждён: до реализации новые routes дали функциональный `405 Method Not Allowed`; после реализации targeted suite и schema tests прошли — `17 passed`.
 - Реализованы миграция 0002, строгие схемы, upload-url/complete, S3 HEAD/multipart cleanup, атомарная UTC-квота и идемпотентная очередь; OpenAPI snapshot, frontend types/mocks/tests обновлены, targeted Vitest — `3 passed`.
@@ -51,7 +56,7 @@
 - Коммит не создавался.
 
 ## 2. Следующий шаг
-- Ожидать дальнейших указаний пользователя; не коммитить и не начинать следующую задачу. Перед будущей реализацией удаления в T1.3 сохранить квотный учёт, иначе удаление строки клипа может освободить дневное место.
+- Ожидать дальнейших указаний пользователя; не коммитить и не начинать T1.3/T2.x/T3.x.
 
 ## 3. Выполненные задачи и подзадачи PLAN.md
 - T0.0: каркас инфраструктуры, lock-файлы, CI, короткие собственные тестовые медиа, браузерный CORS и S3 smoke-тесты завершены.
@@ -63,6 +68,7 @@
 - T0.3: регистрация/вход, Argon2id, JWT HttpOnly cookie, CSRF, RFC 9457, rate limit на Redis, `/me` и выдача статуса клипа только владельцу либо для публичного готового клипа; 7 auth integration tests и полный `make test` прошли.
 - T0.4: OpenAPI contracts for current endpoints, pinned JSON snapshot at `frontend/openapi.json`, snapshot drift tests, and executable frontend mock API.
 - T1.1: реализованы direct upload reservation, single/multipart completion, authorized status, UTC-quota, dedup visibility, migration 0002, OpenAPI/frontend mock contract; review найденной ошибки доверия к SHA-256 исправлен, review завершён. Post-fix `make test`: pytest 40 passed и frontend 4 passed.
+- T1.2: реализованы F5 public library/details/publication, owner deletion dub/clip с двухшаговым `is_deleting` и идемпотентным S3 cleanup, `clip_upload_reservations` для сохранения суточной квоты, complaints/admin moderation/audit, `users.is_admin` + локальная CLI, migration 0003, OpenAPI snapshot, frontend contracts/mocks/contract tests. Red: 22 failed, 5 passed, 1 warning, 1 error; targeted backend 26 passed (1 deselected), targeted frontend 4 passed; полный `make test`: exit 0, Ruff passed, pytest 59 passed (1 Starlette warning), Vitest 5 passed, Biome/TypeScript/Next build прошли. Slow/ML не запускались; коммит не создан.
 - Красный этап TDD подтверждён: новый модуль собрал 4 теста, все 4 остановились в setup на `alembic.util.exc.CommandError: No 'script_location' key found in configuration.` Это ожидаемая причина — в backend пока отсутствуют `alembic.ini`/migration environment.
 - После красного прогона добавлены согласованные описания схемы в SPEC, SQLAlchemy-модели, Alembic-конфигурация/environment и первая обратимая миграция. SQLAlchemy закреплён прямой зависимостью, `uv.lock` обновлён; зелёный тест не запускался.
 - Целевой зелёный прогон на PostgreSQL: новый модуль — 4 passed, включая upgrade/downgrade/re-upgrade, DB checks/unique/FK/ON DELETE и отсутствие drift между миграцией и SQLAlchemy metadata.
@@ -80,7 +86,7 @@
 - `.github/workflows/ci.yml` — CI с генерацией `.env` через `scripts/bootstrap_env.py`.
 - `OPENCODE_REPORT.md` — протокол выполнения H-01–H-05 и review T1.1.
 - `py-backend/pyproject.toml`, `py-backend/uv.lock` — backend-зависимости, extra ML и lock.
-- `py-backend/app/models.py` — SQLAlchemy metadata для шести таблиц, ограничений и индексов.
+- `py-backend/app/models.py` — SQLAlchemy metadata таблиц, ограничений и индексов.
 - `py-backend/alembic.ini`, `py-backend/alembic/env.py`, `py-backend/alembic/versions/0001_initial_schema.py` — Alembic конфигурация и обратимая начальная схема.
 - `py-backend/tests/integration/test_database_schema.py` — миграционный цикл, metadata drift, ограничения, составные FK и политика удаления.
 - `py-backend/app/services/s3.py` — presigned PUT/GET, HEAD, Multipart, CORS ETag и удаление объектов.
@@ -96,11 +102,12 @@
 - `py-backend/pyproject.toml`, `py-backend/uv.lock` — зафиксированы pwdlib/Argon2, PyJWT и redis-py.
 - `.env.example`, `scripts/bootstrap_env.py` — пустой reference для JWT secret; случайный секрет генерируется только в локальный `.env`, secure-cookie config выставлен для локального HTTP.
 - `.env.example`, `scripts/bootstrap_env.py`, `Makefile`, `README.md` — timeout defaults и API/worker launch commands.
-- `HANDOFF_TO_OPENCODE.md` — подробные границы, API-контракт, DoD, тесты, stop conditions и формат отчёта OpenCode для T1.1.
+- `HANDOFF_TO_OPENCODE.md` — подробные границы, ожидаемый API/DoD, правила безопасности/удаления, TDD, stop conditions и формат отчёта OpenCode для T1.2; complaint/admin policy оставлена обязательным вопросом пользователю.
 - `OPENCODE_REPORT.md` — H-01 принят после проверки.
 - `py-backend/tests/test_toolchain.py`, `py-backend/tests/integration/test_garage_s3.py` — версия Python и S3 smoke-тесты.
 - `py-backend/tests/fixtures/synthetic-speech.wav`, `synthetic-speech.mp4`, `speech-annotation.json` — короткий синтетический голос, тест-видео и разметка.
 - `frontend/package.json`, `package-lock.json`, `.npmrc`, `.gitignore`, `biome.json`, `next-env.d.ts`, `tsconfig.json`, `vitest.config.ts`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/toolchain.test.ts` — минимальная frontend-заготовка, тесты и lock.
+- T1.2: `py-backend/alembic/versions/0003_library_moderation.py`, `app/api/{clips,dub_sessions,complaints,admin}.py`, `app/schemas/{clips,complaints}.py`, `app/services/deletion.py`, `app/cli.py`, `app/models.py`, `app/api/auth.py`, `app/main.py`; integration tests `tests/integration/{t12_helpers,test_t12_library,test_t12_deletion,test_t12_complaints,test_t12_admin,test_database_schema}.py` и `tests/test_openapi_contract.py`; frontend `openapi.json`, `src/api/contracts.ts`, `src/mocks/api.ts`, `src/openapi-contract.test.ts`.
 
 ## 5. Решения и подтверждённые значения
 - Подтверждено пользователем: 24 ч для uploading-cleanup; GET URL 1 ч; PUT URL 15 мин; форматы mp4/webm/mkv; лимит 1 GiB/20 минут; квота 10 загрузок/сутки/пользователь; дорожки ±50 ms; пауза >2 s; pyannote.audio; stretch 0.85–1.15×; -16 LUFS и true peak ≤ -1 dBTP.
@@ -114,6 +121,7 @@
 - T0.2: defaults `CELERY_TASK_SOFT_TIME_LIMIT=300` и `CELERY_TASK_TIME_LIMIT=330` можно переопределять env. `CELERY_REDIS_VISIBILITY_TIMEOUT=360` должен быть больше hard limit, чтобы late-ack задачи не становились доступными повторно до завершения.
 - Для T2.x принято: каждая ML-задача задаёт собственные soft и hard time limits.
 - Для T0.3 подтверждено в чате: 5 login failures за 15 минут; лимиты ведутся отдельно по IP и email. JWT-cookie HttpOnly, SameSite=Lax, 24 часа; CSRF — signed double-submit cookie + `X-CSRF-Token`; production secure-cookie default true, локальный bootstrap явно ставит false для localhost HTTP.
+- T1.2 подтверждено пользователем: жалобы только авторизованные на публичные `ready` не скрытые/не удаляемые clip/dub_session, не на свои; категории copyright/inappropriate/spam/other, comment до 1000 (other обязателен); приватный/несуществующий — одинаковый 404; duplicate open возвращает существующую, после закрытия новая; статусы open/resolved/rejected; заявитель не видит статус и не отзывает; админ — users.is_admin через миграцию и локальную CLI; действия админа: список/детали жалоб, hide/unhide clip/dub, закрыть жалобу; удаления контента нет; скрытие отдельными полями, владелец не снимает; скрытое не видно другим и не получает ссылок; действия обратимы; append-only audit (кто, когда, действие, объект, причина, old/new); уведомлений нет; лимит 10 новых жалоб/час/пользователь; жалобы и аудит не чистятся автоматически; is_public можно менять в любом статусе; GET links TTL 1ч без object_key; удаление не освобождает квоту — нужна таблица резервирований; удаление без outbox: пометка is_deleting → S3 → БД, ошибка 503 и retry; processing/rendering → 409; клип с чужими дубами только снимается с публикации. Эти решения внесены в SPEC.md с разрешения пользователя.
 
 ## 6. Версии инструментов
 - Проверенный toolchain проекта: Python 3.14.11 (`uv.lock`), uv 0.14.0, Node.js 26.15.1 (`.nvmrc`), npm 11.21.3, SQLAlchemy 2.1.10, Playwright 1.66.1, Chromium 161.0.8219.4; lock-файлы `py-backend/uv.lock` и `frontend/package-lock.json`.
@@ -136,6 +144,7 @@
 - Последний полный прогон после T0.4: Ruff — All checks passed; pytest — 27 passed (1 Starlette/httpx warning); Vitest — 3 passed; Biome, TypeScript, Next build прошли. ML real-model tests не запускались.
 - T1.1 после написания handoff: red-этап `tests/integration/test_clip_upload.py` — 13 failed (первый `POST /api/clips/upload-url` вернул `405 Method Not Allowed` из-за отсутствия routes). После реализации targeted `tests/integration/test_clip_upload.py tests/integration/test_database_schema.py` — 17 passed (1 Starlette/httpx warning); `ruff check` и `ruff format --check` — успешно; targeted Vitest `src/openapi-contract.test.ts` — 3 passed. Полный `make test` — exit 0: Ruff All checks passed, pytest 40 passed (1 Starlette/httpx warning), Vitest 2 files / 4 tests passed, Biome 12 files без исправлений, `tsc --noEmit` и Next production build успешны; slow/ML real-model тесты не запускались, коммит не создан.
 - T1.1 review regression: до исправления две проверки клиентского SHA hint падали, потому что `clips.sha256` получал недоверенное значение; после удаления присваивания — 2 passed. Затем полный `make test` повторно завершился с exit 0: Ruff passed, pytest 40 passed (1 известное Starlette/httpx warning), Vitest 4 passed, Biome, TypeScript и Next production build прошли. ML real-model tests не запускались; коммит не создан.
+- T1.2 review regression: публичные details раскрывали диагностический `error_message`; тест упал на этом assertion до fix. После ограничения поля владельцем `tests/integration/test_t12_library.py` — 4 passed; повторный `make test` — Ruff passed, pytest 59 passed (1 известное Starlette/httpx warning), Vitest 5 passed, Biome/TypeScript/Next build прошли. ML real-model tests и hosted CI не запускались.
 - В fresh clean snapshot автоматически создан `.env` (mode 600); полный `make test` прошёл. GitHub Secret Scanning предварительно не обнаруживал секретов в `.env.example` и скриптах; перед коммитом выполняется финальный staged review.
 - Сырой снимок HTTP-ответов Garage 2.6.0 (заголовки показаны как пары name/value):
   - Origin `http://localhost:3000`: OPTIONS `200`, `Access-Control-Allow-Origin: http://localhost:3000`, methods `GET, PUT, HEAD`, headers `*`, expose `ETag`; GET `200`, HEAD `200`, PUT `200`, все три имеют ACAO `http://localhost:3000` и expose `ETag`.
@@ -151,12 +160,11 @@
 - T0.3 auth не проверялась отдельным headless-браузерным E2E; API cookie/CSRF/CORS behavior проверен integration-тестами. Hosted GitHub Actions run не запускался.
 - OpenAPI snapshot описывает только реально реализованные на текущем этапе routes; будущие F1/F5/F6/F7 endpoints не реализованы и поэтому пока не включены.
 - Frontend mock API проверен Vitest/TypeScript, но браузерное UI пока не подключает его как service worker или замену `fetch`; его можно напрямую инжектировать как fetch mock.
-- T1.1 review: physical deletion in future T1.3 could remove same-day quota accounting because the current quota counts `clips` rows; preserve the 10-upload daily cap when implementing deletion.
+- T1.1 review: physical deletion previously risked freeing same-day quota because quota counted `clips` rows; T1.2 resolves this with `clip_upload_reservations` (FK `clip_id` SET NULL) so reservations persist after physical clip deletion. Migration 0003 backfills reservations for existing clips.
+- T1.2: slow/ML real-model tests не запускались (`make test` использует `-m "not slow"`); hosted CI не запускался; frontend UI отсутствует по scope. Двухшаговое удаление сознательно не использует durable outbox: при сбое S3/БД возвращается 503 с `is_deleting=true`, повторный DELETE продолжает очистку (объекты идемпотентны, отсутствующие считаются удалёнными).
 
 ## 9. Открытые вопросы
 - До этапа T2.4 спросить провайдера LLM.
 - Перед T2.x спросить таймауты ML.
-- Перед T1.2 спросить требования к жалобам и администрированию.
 - Перед T2.1–T2.2 спросить решение по лицензиям моделей.
-- Перед T1.3 сохранить квотный учёт при физическом удалении клипа; текущая квота основана на существующих строках `clips`.
 - Если ML-пакеты не установятся или не импортируются на Python 3.14, зафиксировать проверяемую причину и спросить пользователя о версии Python; не менять pinned version до ответа.
