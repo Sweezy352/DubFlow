@@ -1,14 +1,14 @@
 # DubFlow — ход разработки
 
 ## 1. Текущая задача и статус
-- T0.4 завершена: OpenAPI snapshot охватывает текущие endpoints `/health`, auth register/login/me и `GET /api/clips/{clip_id}`; будущие маршруты будут добавляться вместе с задачами.
-- `OPENCODE_REPORT.md` проверен перед задачей; H-01–H-05 ACCEPTED, открытых handoff по T0.4 нет.
-- Добавлены ProblemDetails/problem+json response docs, cookie auth scheme, Set-Cookie и Retry-After headers, typed health schema, экспорт OpenAPI и snapshot drift test.
-- Добавлены frontend API types и in-memory mock fetch для health, auth и clip status, включая error/private visibility responses; frontend test сверяет mock body required fields с OpenAPI snapshot.
-- Красный TDD этап зафиксировал отсутствие ProblemDetails/security schemes, OpenAPI snapshot и frontend mock module; падения были функциональными.
-- Targeted проверки прошли: backend OpenAPI suite — 4 passed; frontend mock tests — 2 passed; Ruff, Biome, TypeScript прошли.
-- Финальный `make test` прошёл: Ruff, pytest 27 passed (1 известное предупреждение Starlette/httpx), Vitest 3 passed, Biome, TypeScript и Next production build прошли.
-- Перед началом T0.3 `git status --short` показал только изменение `PROGRESS.md`; изменения T0.1/T0.2 уже находятся в HEAD.
+- T1.1 реализована, review завершён: пользователь подтвердил стандартный MIME-минимум (mp4/webm/mkv), suggestion-only dedup с `force_upload`, контракты upload-url/complete и миграцию с компенсацией очереди без durable outbox.
+- Review T1.1 выявил и исправил существенное расхождение со SPEC: непроверенный клиентский SHA-256 больше не записывается в `clips.sha256`, зарезервированное для доверенного хэша воркера. Новые ожидания тестов сначала дали 2 ожидаемых падения, после исправления оба regression tests прошли. Подсказка продолжает использоваться только для немедленного visibility-aware dedup.
+- Добавлены integration tests `tests/integration/test_clip_upload.py` для upload-url, multipart, complete, quota, dedup visibility, GET visibility и отказов S3/очереди. Красный этап TDD подтверждён: до реализации новые routes дали функциональный `405 Method Not Allowed`; после реализации targeted suite и schema tests прошли — `17 passed`.
+- Реализованы миграция 0002, строгие схемы, upload-url/complete, S3 HEAD/multipart cleanup, атомарная UTC-квота и идемпотентная очередь; OpenAPI snapshot, frontend types/mocks/tests обновлены, targeted Vitest — `3 passed`.
+- Review fix: клиентский SHA-256 используется только для немедленного dedup-поиска и не сохраняется в `clips.sha256`; регрессионные ожидания проверяют, что поле остаётся `NULL` до доверенного вычисления воркером. До исправления оба регрессионных теста падали, после — прошли.
+- Полный `make test` прошёл: Ruff — All checks passed; pytest — `40 passed` (1 известное Starlette/httpx warning); Vitest — `4 passed`; Biome, TypeScript и Next production build прошли. Slow/ML real-model тесты не запускались. Коммит не создавался.
+- `OPENCODE_REPORT.md` проверен: H-01–H-05 ACCEPTED.
+- При подготовке handoff до начала реализации T1.1 рабочее дерево было чистым; handoff и progress были первыми изменёнными файлами этого этапа.
 - Пользователь подтвердил login rate limit: 5 неудачных попыток за 15 минут на IP и email.
 - Добавлены integration tests для регистрации, Argon2id-хэша, cookie/JWT/CSRF, `/me`, ошибок RFC 9457, конфликтов регистрации и ограничения входа.
 - Красный этап TDD: targeted pytest завершился ожидаемо `5 failed`; все запросы auth получили `404 Not Found`, поскольку auth routes отсутствуют. PostgreSQL миграция и Garage/Redis/PostgreSQL test setup прошли.
@@ -51,7 +51,7 @@
 - Коммит не создавался.
 
 ## 2. Следующий шаг
-- Ожидать следующего указания; не коммитить.
+- Ожидать дальнейших указаний пользователя; не коммитить и не начинать следующую задачу. Перед будущей реализацией удаления в T1.3 сохранить квотный учёт, иначе удаление строки клипа может освободить дневное место.
 
 ## 3. Выполненные задачи и подзадачи PLAN.md
 - T0.0: каркас инфраструктуры, lock-файлы, CI, короткие собственные тестовые медиа, браузерный CORS и S3 smoke-тесты завершены.
@@ -62,6 +62,7 @@
 - Полный workflow T0.1 после H-02/H-03 прошёл. В T0.2 тест-first красный прогон выявил отсутствие сервисов; после реализации целевой suite прошёл 7 тестов. Полный `make test` T0.2 после H-04/H-05 прошёл: 16 passed.
 - T0.3: регистрация/вход, Argon2id, JWT HttpOnly cookie, CSRF, RFC 9457, rate limit на Redis, `/me` и выдача статуса клипа только владельцу либо для публичного готового клипа; 7 auth integration tests и полный `make test` прошли.
 - T0.4: OpenAPI contracts for current endpoints, pinned JSON snapshot at `frontend/openapi.json`, snapshot drift tests, and executable frontend mock API.
+- T1.1: реализованы direct upload reservation, single/multipart completion, authorized status, UTC-quota, dedup visibility, migration 0002, OpenAPI/frontend mock contract; review найденной ошибки доверия к SHA-256 исправлен, review завершён. Post-fix `make test`: pytest 40 passed и frontend 4 passed.
 - Красный этап TDD подтверждён: новый модуль собрал 4 теста, все 4 остановились в setup на `alembic.util.exc.CommandError: No 'script_location' key found in configuration.` Это ожидаемая причина — в backend пока отсутствуют `alembic.ini`/migration environment.
 - После красного прогона добавлены согласованные описания схемы в SPEC, SQLAlchemy-модели, Alembic-конфигурация/environment и первая обратимая миграция. SQLAlchemy закреплён прямой зависимостью, `uv.lock` обновлён; зелёный тест не запускался.
 - Целевой зелёный прогон на PostgreSQL: новый модуль — 4 passed, включая upgrade/downgrade/re-upgrade, DB checks/unique/FK/ON DELETE и отсутствие drift между миграцией и SQLAlchemy metadata.
@@ -77,7 +78,7 @@
 - `.env.example`, `.gitignore`, `.python-version`, `.nvmrc`, `Makefile`, `README.md`, `docker-compose.yml` — конфигурация локальной разработки и документы запуска.
 - `scripts/infra.sh`, `scripts/render_garage_config.py`, `scripts/test.sh` — генерация локальной конфигурации Garage, управление сервисами, общий прогон.
 - `.github/workflows/ci.yml` — CI с генерацией `.env` через `scripts/bootstrap_env.py`.
-- `OPENCODE_REPORT.md` — протокол выполнения и логи H-01–H-05.
+- `OPENCODE_REPORT.md` — протокол выполнения H-01–H-05 и review T1.1.
 - `py-backend/pyproject.toml`, `py-backend/uv.lock` — backend-зависимости, extra ML и lock.
 - `py-backend/app/models.py` — SQLAlchemy metadata для шести таблиц, ограничений и индексов.
 - `py-backend/alembic.ini`, `py-backend/alembic/env.py`, `py-backend/alembic/versions/0001_initial_schema.py` — Alembic конфигурация и обратимая начальная схема.
@@ -87,6 +88,7 @@
 - `py-backend/app/main.py` — FastAPI skeleton, S3 CORS startup и health route.
 - `py-backend/tests/test_celery_config.py`, `py-backend/tests/integration/test_storage_service.py` — timeout/retry settings, Garage operations, CORS, HEAD, API health и Redis enqueue.
 - `py-backend/app/db.py`, `app/security.py`, `app/problems.py`, `app/schemas/auth.py`, `app/api/auth.py`, `app/api/clips.py` — SQLAlchemy sessions, JWT/Argon2id auth, signed double-submit CSRF, RFC 9457, owner/public clip visibility.
+- `py-backend/app/api/clips.py`, `py-backend/tests/integration/test_clip_upload.py` — T1.1 upload endpoints and integration tests; review regression verifies a client SHA hint is not stored as the trusted clip hash.
 - T0.4 changes: `py-backend/app/problems.py`, `app/api/auth.py`, `app/api/clips.py`, `app/main.py`, `app/schemas/auth.py` describe ProblemDetails/errors, auth security/headers and health schema.
 - `py-backend/scripts/export_openapi.py`, `py-backend/tests/test_openapi_contract.py`, `frontend/openapi.json`, `frontend/src/api/contracts.ts`, `frontend/src/mocks/api.ts`, `frontend/src/openapi-contract.test.ts` — snapshot export/drift verification, frontend types, mock API and contract tests.
 - `Makefile`, `README.md` — `make openapi` export target and snapshot update instructions.
@@ -94,7 +96,7 @@
 - `py-backend/pyproject.toml`, `py-backend/uv.lock` — зафиксированы pwdlib/Argon2, PyJWT и redis-py.
 - `.env.example`, `scripts/bootstrap_env.py` — пустой reference для JWT secret; случайный секрет генерируется только в локальный `.env`, secure-cookie config выставлен для локального HTTP.
 - `.env.example`, `scripts/bootstrap_env.py`, `Makefile`, `README.md` — timeout defaults и API/worker launch commands.
-- `HANDOFF_TO_OPENCODE.md` — H-04/H-05 приняты; документация фиксирует повторный прогон после visibility update.
+- `HANDOFF_TO_OPENCODE.md` — подробные границы, API-контракт, DoD, тесты, stop conditions и формат отчёта OpenCode для T1.1.
 - `OPENCODE_REPORT.md` — H-01 принят после проверки.
 - `py-backend/tests/test_toolchain.py`, `py-backend/tests/integration/test_garage_s3.py` — версия Python и S3 smoke-тесты.
 - `py-backend/tests/fixtures/synthetic-speech.wav`, `synthetic-speech.mp4`, `speech-annotation.json` — короткий синтетический голос, тест-видео и разметка.
@@ -132,6 +134,8 @@
 - T0.3 targeted команда `cd py-backend && uv run --locked pytest tests/integration/test_auth.py -q` прошла: 7 passed, 1 известное Starlette/httpx предупреждение. Ruff check/format и `uv lock --check` прошли.
 - Последний полный `make test` после bootstrap edge-case fix: Ruff — All checks passed; pytest — 23 passed (1 предупреждение Starlette/httpx); Vitest — 1 passed; Biome, TypeScript и Next production build прошли. ML real-model tests не запускались.
 - Последний полный прогон после T0.4: Ruff — All checks passed; pytest — 27 passed (1 Starlette/httpx warning); Vitest — 3 passed; Biome, TypeScript, Next build прошли. ML real-model tests не запускались.
+- T1.1 после написания handoff: red-этап `tests/integration/test_clip_upload.py` — 13 failed (первый `POST /api/clips/upload-url` вернул `405 Method Not Allowed` из-за отсутствия routes). После реализации targeted `tests/integration/test_clip_upload.py tests/integration/test_database_schema.py` — 17 passed (1 Starlette/httpx warning); `ruff check` и `ruff format --check` — успешно; targeted Vitest `src/openapi-contract.test.ts` — 3 passed. Полный `make test` — exit 0: Ruff All checks passed, pytest 40 passed (1 Starlette/httpx warning), Vitest 2 files / 4 tests passed, Biome 12 files без исправлений, `tsc --noEmit` и Next production build успешны; slow/ML real-model тесты не запускались, коммит не создан.
+- T1.1 review regression: до исправления две проверки клиентского SHA hint падали, потому что `clips.sha256` получал недоверенное значение; после удаления присваивания — 2 passed. Затем полный `make test` повторно завершился с exit 0: Ruff passed, pytest 40 passed (1 известное Starlette/httpx warning), Vitest 4 passed, Biome, TypeScript и Next production build прошли. ML real-model tests не запускались; коммит не создан.
 - В fresh clean snapshot автоматически создан `.env` (mode 600); полный `make test` прошёл. GitHub Secret Scanning предварительно не обнаруживал секретов в `.env.example` и скриптах; перед коммитом выполняется финальный staged review.
 - Сырой снимок HTTP-ответов Garage 2.6.0 (заголовки показаны как пары name/value):
   - Origin `http://localhost:3000`: OPTIONS `200`, `Access-Control-Allow-Origin: http://localhost:3000`, methods `GET, PUT, HEAD`, headers `*`, expose `ETag`; GET `200`, HEAD `200`, PUT `200`, все три имеют ACAO `http://localhost:3000` и expose `ETag`.
@@ -147,10 +151,12 @@
 - T0.3 auth не проверялась отдельным headless-браузерным E2E; API cookie/CSRF/CORS behavior проверен integration-тестами. Hosted GitHub Actions run не запускался.
 - OpenAPI snapshot описывает только реально реализованные на текущем этапе routes; будущие F1/F5/F6/F7 endpoints не реализованы и поэтому пока не включены.
 - Frontend mock API проверен Vitest/TypeScript, но браузерное UI пока не подключает его как service worker или замену `fetch`; его можно напрямую инжектировать как fetch mock.
+- T1.1 review: physical deletion in future T1.3 could remove same-day quota accounting because the current quota counts `clips` rows; preserve the 10-upload daily cap when implementing deletion.
 
 ## 9. Открытые вопросы
 - До этапа T2.4 спросить провайдера LLM.
 - Перед T2.x спросить таймауты ML.
 - Перед T1.2 спросить требования к жалобам и администрированию.
 - Перед T2.1–T2.2 спросить решение по лицензиям моделей.
+- Перед T1.3 сохранить квотный учёт при физическом удалении клипа; текущая квота основана на существующих строках `clips`.
 - Если ML-пакеты не установятся или не импортируются на Python 3.14, зафиксировать проверяемую причину и спросить пользователя о версии Python; не менять pinned version до ответа.

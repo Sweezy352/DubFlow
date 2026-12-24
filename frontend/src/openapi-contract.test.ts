@@ -133,3 +133,159 @@ test("mock API implements auth, problem details, and public clip status response
   );
   expect(hiddenOwnerClip.status).toBe(404);
 });
+
+test("mock API implements upload-url, complete, multipart, and problem responses", async () => {
+  const { createMockApi } = await loadMockApi();
+  const mockFetch = createMockApi();
+
+  const unauthorizedUpload = await mockFetch("/api/clips/upload-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  expect(unauthorizedUpload.status).toBe(401);
+  expect(unauthorizedUpload.headers.get("content-type")).toContain(
+    "application/problem+json",
+  );
+  expectRequiredSchemaFields(await unauthorizedUpload.json(), "ProblemDetails");
+
+  const registered = await mockFetch("/api/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: "upload-user",
+      email: "upload@example.test",
+      password: "test-password",
+    }),
+  });
+  expect(registered.status).toBe(201);
+
+  const invalidUpload = await mockFetch("/api/clips/upload-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename: "clip.avi",
+      content_type: "video/x-msvideo",
+    }),
+  });
+  expect(invalidUpload.status).toBe(422);
+  expect(invalidUpload.headers.get("content-type")).toContain(
+    "application/problem+json",
+  );
+
+  const singleUpload = await mockFetch("/api/clips/upload-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename: "clip.mp4",
+      content_type: "video/mp4",
+      file_size: 1024,
+      sha256: "b".repeat(64),
+      title: "Mock single clip",
+      source_type: "anime",
+      original_lang: "ja",
+      target_lang: "en",
+      is_public: false,
+    }),
+  });
+  expect(singleUpload.status).toBe(201);
+  const singleBody = await singleUpload.json();
+  expectRequiredSchemaFields(singleBody, "UploadUrlResponse");
+  expectRequiredSchemaFields(singleBody.clip, "ClipStatusResponse");
+  expectRequiredSchemaFields(singleBody.upload, "SingleUploadInfo");
+  expect(singleBody).toMatchObject({
+    dedup_suggestion: null,
+    clip: { title: "Mock single clip", status: "uploading" },
+    upload: { kind: "single", expires_in: 900 },
+  });
+
+  const singleComplete = await mockFetch(
+    `/api/clips/${singleBody.clip.id}/complete`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    },
+  );
+  expect(singleComplete.status).toBe(200);
+  const completedBody = await singleComplete.json();
+  expectRequiredSchemaFields(completedBody, "ClipStatusResponse");
+  expect(completedBody).toMatchObject({ status: "processing" });
+
+  const multipartUpload = await mockFetch("/api/clips/upload-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename: "large.mkv",
+      content_type: "video/x-matroska",
+      file_size: 100 * 1024 * 1024 + 1,
+      sha256: "c".repeat(64),
+      title: "Mock multipart clip",
+      source_type: "movie",
+      original_lang: "en",
+      target_lang: "ru",
+      is_public: true,
+    }),
+  });
+  expect(multipartUpload.status).toBe(201);
+  const multipartBody = await multipartUpload.json();
+  expectRequiredSchemaFields(multipartBody, "UploadUrlResponse");
+  expectRequiredSchemaFields(multipartBody.upload, "MultipartUploadInfo");
+  expect(multipartBody.upload).toMatchObject({
+    kind: "multipart",
+    part_size: 8 * 1024 * 1024,
+    part_count: 13,
+    expires_in: 900,
+  });
+  expect(multipartBody.upload.parts).toHaveLength(13);
+
+  const invalidMultipartComplete = await mockFetch(
+    `/api/clips/${multipartBody.clip.id}/complete`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        upload_id: multipartBody.upload.upload_id,
+        parts: [{ part_number: 2, etag: '"etag-2"' }],
+      }),
+    },
+  );
+  expect(invalidMultipartComplete.status).toBe(422);
+  expect(invalidMultipartComplete.headers.get("content-type")).toContain(
+    "application/problem+json",
+  );
+
+  const validParts = Array.from({ length: 13 }, (_, index) => ({
+    part_number: index + 1,
+    etag: `"etag-${index + 1}"`,
+  }));
+  const multipartComplete = await mockFetch(
+    `/api/clips/${multipartBody.clip.id}/complete`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        upload_id: multipartBody.upload.upload_id,
+        parts: validParts,
+      }),
+    },
+  );
+  expect(multipartComplete.status).toBe(200);
+  expectRequiredSchemaFields(
+    await multipartComplete.json(),
+    "ClipStatusResponse",
+  );
+
+  const missingComplete = await mockFetch(
+    "/api/clips/00000000-0000-4000-8000-000000000099/complete",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    },
+  );
+  expect(missingComplete.status).toBe(404);
+  expect(missingComplete.headers.get("content-type")).toContain(
+    "application/problem+json",
+  );
+});
