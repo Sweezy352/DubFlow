@@ -1,7 +1,17 @@
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+class ProblemDetails(BaseModel):
+    type: str = "about:blank"
+    title: str
+    status: int
+    detail: str
+    instance: str
+
 
 _TITLES = {
     400: "Bad Request",
@@ -13,6 +23,20 @@ _TITLES = {
     429: "Too Many Requests",
     500: "Internal Server Error",
 }
+
+
+def problem_responses(*statuses: int) -> dict[int, dict]:
+    return {
+        status: {
+            "description": _TITLES.get(status, "Request failed"),
+            "content": {
+                "application/problem+json": {
+                    "schema": {"$ref": "#/components/schemas/ProblemDetails"}
+                }
+            },
+        }
+        for status in statuses
+    }
 
 
 def problem_response(status: int, detail: str, instance: str) -> JSONResponse:

@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -51,6 +52,10 @@ class UserResponse(BaseModel):
 class ClipStatusResponse(BaseModel):
     id: UUID
     title: str
-    status: str
+    status: Literal["uploading", "processing", "ready", "failed"]
     duration_ms: int | None
     error_message: str | None
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"]

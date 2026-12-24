@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import User
+from app.problems import problem_responses
 from app.schemas.auth import LoginRequest, RegisterRequest, UserResponse
 from app.security import (
     ACCESS_COOKIE_NAME,
@@ -29,6 +30,12 @@ password_hasher = PasswordHash.recommended()
 _DUMMY_PASSWORD_HASH = password_hasher.hash("dubflow-invalid-account-placeholder")
 LOGIN_ATTEMPT_LIMIT = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
+AUTH_COOKIE_RESPONSE_HEADER = {
+    "Set-Cookie": {
+        "description": "Sets HttpOnly access_token and readable csrf_token cookies.",
+        "schema": {"type": "string"},
+    }
+}
 
 _RESERVE_LOGIN_ATTEMPT = """
 local ip_count = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -140,7 +147,15 @@ def get_current_user(user: Annotated[User | None, Depends(get_optional_user)]) -
     return user
 
 
-@router.post("/register", response_model=UserResponse, status_code=201)
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=201,
+    responses={
+        **problem_responses(403, 409, 422),
+        201: {"headers": AUTH_COOKIE_RESPONSE_HEADER},
+    },
+)
 def register(
     payload: RegisterRequest,
     response: Response,
@@ -170,7 +185,26 @@ def register(
     return _user_response(user)
 
 
-@router.post("/login", response_model=UserResponse)
+@router.post(
+    "/login",
+    response_model=UserResponse,
+    responses={
+        **problem_responses(401, 403, 422, 429),
+        200: {
+            "description": "Authenticated user; sets HttpOnly access_token and csrf_token cookies.",
+            "headers": AUTH_COOKIE_RESPONSE_HEADER,
+        },
+        429: {
+            **problem_responses(429)[429],
+            "headers": {
+                "Retry-After": {
+                    "description": "Seconds until another login attempt is accepted.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        },
+    },
+)
 def login(
     payload: LoginRequest,
     request: Request,
@@ -197,6 +231,11 @@ def login(
     return _user_response(user)
 
 
-@router.get("/me", response_model=UserResponse)
+@router.get(
+    "/me",
+    response_model=UserResponse,
+    responses=problem_responses(401, 422),
+    openapi_extra={"security": [{"accessTokenCookie": []}]},
+)
 def me(user: Annotated[User, Depends(get_current_user)]):
     return _user_response(user)
