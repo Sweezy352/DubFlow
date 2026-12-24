@@ -8,8 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
 from app.api.clips import router as clips_router
+from app.api.complaints import router as complaints_router
+from app.api.dub_sessions import router as dub_sessions_router
 from app.problems import (
     ProblemDetails,
     http_exception_handler,
@@ -41,6 +44,9 @@ app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.include_router(auth_router)
 app.include_router(clips_router)
+app.include_router(dub_sessions_router)
+app.include_router(complaints_router)
+app.include_router(admin_router)
 
 
 def custom_openapi():

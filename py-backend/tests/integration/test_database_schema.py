@@ -126,6 +126,9 @@ def test_migrations_support_upgrade_downgrade_and_repeat_upgrade(migrated_databa
         "clip_translations",
         "dub_sessions",
         "dub_takes",
+        "clip_upload_reservations",
+        "complaints",
+        "admin_audit_log",
     }
     assert _table_names(connection) == expected_tables
     assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
@@ -365,3 +368,231 @@ def test_session_take_constraints_and_delete_policies(migrated_database):
         ).scalar_one()
         == 0
     )
+
+
+def test_t1_2_columns_defaults_constraints_and_reservation_fk(migrated_database):
+    connection, _ = migrated_database
+    author_id = _insert_user(connection, "t12-schema")
+    user_row = connection.execute(
+        text("SELECT is_admin FROM users WHERE id = :id"), {"id": author_id}
+    ).one()
+    assert user_row.is_admin is False
+
+    clip_id = _insert_clip(connection, author_id, suffix="t12-parent")
+    clip_row = connection.execute(
+        text("SELECT is_hidden, is_deleting FROM clips WHERE id = :id"), {"id": clip_id}
+    ).one()
+    assert (clip_row.is_hidden, clip_row.is_deleting) == (False, False)
+
+    session_id = connection.execute(
+        text(
+            "INSERT INTO dub_sessions (clip_id, user_id, target_lang) "
+            "VALUES (:clip_id, :user_id, 'en') RETURNING id"
+        ),
+        {"clip_id": clip_id, "user_id": author_id},
+    ).scalar_one()
+    session_row = connection.execute(
+        text("SELECT is_hidden, is_deleting FROM dub_sessions WHERE id = :id"),
+        {"id": session_id},
+    ).one()
+    assert (session_row.is_hidden, session_row.is_deleting) == (False, False)
+
+    reservation_id = connection.execute(
+        text(
+            "INSERT INTO clip_upload_reservations (user_id, clip_id) "
+            "VALUES (:user_id, :clip_id) RETURNING id"
+        ),
+        {"user_id": author_id, "clip_id": clip_id},
+    ).scalar_one()
+    connection.execute(text("DELETE FROM dub_sessions WHERE id = :id"), {"id": session_id})
+    connection.execute(text("DELETE FROM clips WHERE id = :id"), {"id": clip_id})
+    reservation = connection.execute(
+        text(
+            "SELECT user_id, clip_id FROM clip_upload_reservations WHERE id = :id"
+        ),
+        {"id": reservation_id},
+    ).one()
+    assert str(reservation.user_id) == str(author_id)
+    assert reservation.clip_id is None
+    connection.execute(text("DELETE FROM users WHERE id = :id"), {"id": author_id})
+    assert (
+        connection.execute(
+            text("SELECT count(*) FROM clip_upload_reservations WHERE id = :id"),
+            {"id": reservation_id},
+        ).scalar_one()
+        == 0
+    )
+
+
+def test_t1_2_complaint_and_audit_constraints(migrated_database):
+    connection, _ = migrated_database
+    reporter_id = _insert_user(connection, "t12-reporter")
+    target_id = _insert_clip(connection, reporter_id, suffix="t12-target")
+
+    for target_type, category, comment, status, _column in (
+        ("user", "spam", None, "open", "target_type"),
+        ("clip", "legal", None, "open", "category"),
+        ("clip", "spam", None, "pending", "status"),
+        ("clip", "other", None, "open", "other-comment"),
+        ("clip", "other", "   ", "open", "blank-other-comment"),
+        ("clip", "spam", "x" * 1001, "open", "long-comment"),
+    ):
+        _assert_integrity_error(
+            connection,
+            "INSERT INTO complaints "
+            "(reporter_id, target_type, target_id, category, comment, status) "
+            "VALUES (:reporter_id, :target_type, :target_id, :category, :comment, :status)",
+            {
+                "reporter_id": reporter_id,
+                "target_type": target_type,
+                "target_id": target_id,
+                "category": category,
+                "comment": comment,
+                "status": status,
+            },
+        )
+
+    complaint_id = connection.execute(
+        text(
+            "INSERT INTO complaints "
+            "(reporter_id, target_type, target_id, category, comment) "
+            "VALUES (:reporter_id, 'clip', :target_id, 'other', 'details') RETURNING id"
+        ),
+        {"reporter_id": reporter_id, "target_id": target_id},
+    ).scalar_one()
+    complaint = connection.execute(
+        text("SELECT status, closed_at, closed_by_admin_id FROM complaints WHERE id = :id"),
+        {"id": complaint_id},
+    ).one()
+    assert (complaint.status, complaint.closed_at, complaint.closed_by_admin_id) == (
+        "open",
+        None,
+        None,
+    )
+
+    _assert_integrity_error(
+        connection,
+        "INSERT INTO complaints "
+        "(reporter_id, target_type, target_id, category) "
+        "VALUES (:reporter_id, 'clip', :target_id, 'spam')",
+        {"reporter_id": reporter_id, "target_id": target_id},
+    )
+    connection.execute(
+        text("UPDATE complaints SET status = 'resolved', closed_at = now() WHERE id = :id"),
+        {"id": complaint_id},
+    )
+    connection.execute(
+        text(
+            "INSERT INTO complaints "
+            "(reporter_id, target_type, target_id, category) "
+            "VALUES (:reporter_id, 'clip', :target_id, 'spam')"
+        ),
+        {"reporter_id": reporter_id, "target_id": target_id},
+    )
+    connection.execute(text("DELETE FROM clips WHERE id = :id"), {"id": target_id})
+    assert (
+        connection.execute(
+            text("SELECT count(*) FROM complaints WHERE target_id = :target_id"),
+            {"target_id": target_id},
+        ).scalar_one()
+        == 2
+    )
+
+    for action, target_type, reason in (
+        ("delete_all", "clip", "reason"),
+        ("hide", "user", "reason"),
+        ("hide", "clip", ""),
+    ):
+        _assert_integrity_error(
+            connection,
+            "INSERT INTO admin_audit_log "
+            "(admin_id, action, target_type, target_id, reason, old_value, new_value) "
+            "VALUES (:admin_id, :action, :target_type, :target_id, :reason, "
+            "'false'::jsonb, 'true'::jsonb)",
+            {
+                "admin_id": reporter_id,
+                "action": action,
+                "target_type": target_type,
+                "target_id": target_id,
+                "reason": reason,
+            },
+        )
+    _assert_integrity_error(
+        connection,
+        "INSERT INTO admin_audit_log "
+        "(admin_id, action, target_type, target_id, reason, old_value, new_value) "
+        "VALUES (:admin_id, 'hide', 'clip', :target_id, 'reason', "
+        "'false'::jsonb, 'true'::jsonb)",
+        {"admin_id": uuid4(), "target_id": target_id},
+    )
+    connection.execute(
+        text(
+            "INSERT INTO admin_audit_log "
+            "(admin_id, action, target_type, target_id, reason, old_value, new_value) "
+            "VALUES (:admin_id, 'hide', 'clip', :target_id, 'reason', "
+            "'false'::jsonb, 'true'::jsonb)"
+        ),
+        {"admin_id": reporter_id, "target_id": target_id},
+    )
+    audit = connection.execute(
+        text(
+            "SELECT action, target_type, target_id, reason, old_value, new_value "
+            "FROM admin_audit_log WHERE admin_id = :admin_id"
+        ),
+        {"admin_id": reporter_id},
+    ).one()
+    assert audit.action == "hide"
+    assert audit.target_type == "clip"
+    assert str(audit.target_id) == str(target_id)
+    assert audit.reason == "reason"
+    assert (audit.old_value, audit.new_value) == (False, True)
+
+
+def test_t1_2_migration_backfills_upload_reservations_for_existing_clips():
+    engine = create_engine(os.environ["DATABASE_URL"])
+    schema = f"test_{uuid4().hex}"
+    connection = engine.connect()
+    try:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        connection.commit()
+        connection.execute(text(f'SET search_path TO "{schema}"'))
+        connection.commit()
+        config = Config(str(ALEMBIC_CONFIG))
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0002_clip_upload_metadata")
+        connection.commit()
+        user_id = connection.execute(
+            text(
+                "INSERT INTO users (username, email, password_hash) "
+                "VALUES ('backfill-user', 'backfill@example.test', 'hash') RETURNING id"
+            )
+        ).scalar_one()
+        clip_id, created_at = connection.execute(
+            text(
+                "INSERT INTO clips "
+                "(author_id, title, source_type, original_lang, target_lang, source_key, "
+                "created_at) VALUES (:author_id, 'Legacy', 'anime', 'ja', 'en', "
+                "'raw/clips/legacy/source.mp4', now() - interval '2 days') RETURNING id, created_at"
+            ),
+            {"author_id": user_id},
+        ).one()
+        connection.commit()
+
+        command.upgrade(config, "head")
+        connection.commit()
+        reservation = connection.execute(
+            text(
+                "SELECT user_id, clip_id, created_at FROM clip_upload_reservations "
+                "WHERE clip_id = :clip_id"
+            ),
+            {"clip_id": clip_id},
+        ).one()
+        assert str(reservation.user_id) == str(user_id)
+        assert str(reservation.clip_id) == str(clip_id)
+        assert reservation.created_at == created_at
+    finally:
+        connection.rollback()
+        connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        connection.commit()
+        connection.close()
+        engine.dispose()

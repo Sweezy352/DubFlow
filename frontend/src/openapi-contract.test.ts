@@ -289,3 +289,301 @@ test("mock API implements upload-url, complete, multipart, and problem responses
     "application/problem+json",
   );
 });
+
+test("mock API implements library, details, publication, deletion, complaints, and moderation", async () => {
+  const { createMockApi } = await loadMockApi();
+  const mockFetch = createMockApi();
+  const publicClipId = "00000000-0000-4000-8000-000000000001";
+  const ownerOnlyClipId = "00000000-0000-4000-8000-000000000003";
+  const publicDubId = "00000000-0000-4000-8000-000000000004";
+
+  const library = await mockFetch("/api/clips");
+  expect(library.status).toBe(200);
+  const libraryBody = await library.json();
+  expectRequiredSchemaFields(libraryBody, "ClipLibraryResponse");
+  expect(libraryBody).toMatchObject({
+    total: 1,
+    limit: 20,
+    offset: 0,
+    items: [{ id: publicClipId, source_type: "anime" }],
+  });
+  expectRequiredSchemaFields(libraryBody.items[0], "ClipSummary");
+
+  const invalidLibrary = await mockFetch("/api/clips?limit=101");
+  expect(invalidLibrary.status).toBe(422);
+  expect(invalidLibrary.headers.get("content-type")).toContain(
+    "application/problem+json",
+  );
+  const invalidFilter = await mockFetch("/api/clips?source_type=drama");
+  expect(invalidFilter.status).toBe(422);
+
+  const publicDetails = await mockFetch(`/api/clips/${publicClipId}/details`);
+  expect(publicDetails.status).toBe(200);
+  const publicDetailsBody = await publicDetails.json();
+  expectRequiredSchemaFields(publicDetailsBody, "ClipDetailResponse");
+  expectRequiredSchemaFields(
+    publicDetailsBody.public_dubs[0],
+    "PublicDubSummary",
+  );
+  expect(publicDetailsBody).toMatchObject({
+    id: publicClipId,
+    is_public: true,
+    is_hidden: false,
+  });
+  expect(publicDetailsBody.public_dubs).toHaveLength(1);
+  expect(publicDetailsBody.video_url).toContain("X-Amz-Expires=3600");
+  expect(publicDetailsBody.public_dubs[0].result_video_url).toContain(
+    "X-Amz-Expires=3600",
+  );
+
+  const hiddenOwnerDetails = await mockFetch(
+    `/api/clips/${ownerOnlyClipId}/details`,
+  );
+  expect(hiddenOwnerDetails.status).toBe(404);
+  expect(hiddenOwnerDetails.headers.get("content-type")).toContain(
+    "application/problem+json",
+  );
+
+  const registered = await mockFetch("/api/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: "mock-admin",
+      email: "admin@example.test",
+      password: "test-password",
+    }),
+  });
+  expect(registered.status).toBe(201);
+
+  const ownerDetails = await mockFetch(`/api/clips/${ownerOnlyClipId}/details`);
+  expect(ownerDetails.status).toBe(200);
+  expect(await ownerDetails.json()).toMatchObject({
+    id: ownerOnlyClipId,
+    is_public: false,
+    public_dubs: [],
+  });
+
+  const foreignPublication = await mockFetch(
+    `/api/clips/${publicClipId}/publication`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_public: false }),
+    },
+  );
+  expect(foreignPublication.status).toBe(404);
+
+  const invalidPublication = await mockFetch(
+    `/api/clips/${ownerOnlyClipId}/publication`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_public: "yes" }),
+    },
+  );
+  expect(invalidPublication.status).toBe(422);
+
+  const publication = await mockFetch(
+    `/api/clips/${ownerOnlyClipId}/publication`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_public: true }),
+    },
+  );
+  expect(publication.status).toBe(200);
+  expectRequiredSchemaFields(
+    await publication.json(),
+    "ClipPublicationResponse",
+  );
+  expect(await (await mockFetch("/api/clips")).json()).toMatchObject({
+    total: 1,
+  });
+
+  const processingDelete = await mockFetch(`/api/clips/${ownerOnlyClipId}`, {
+    method: "DELETE",
+  });
+  expect(processingDelete.status).toBe(409);
+  expect(processingDelete.headers.get("content-type")).toContain(
+    "application/problem+json",
+  );
+
+  const complaintPayload = {
+    target_type: "clip",
+    target_id: publicClipId,
+    category: "copyright",
+    comment: "Example fixture complaint",
+  };
+  const complaint = await mockFetch("/api/complaints", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(complaintPayload),
+  });
+  expect(complaint.status).toBe(201);
+  const complaintBody = await complaint.json();
+  expectRequiredSchemaFields(complaintBody, "ComplaintReceipt");
+
+  const duplicate = await mockFetch("/api/complaints", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(complaintPayload),
+  });
+  expect(duplicate.status).toBe(200);
+  expect((await duplicate.json()).id).toBe(complaintBody.id);
+
+  const invalidComplaint = await mockFetch("/api/complaints", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      target_type: "clip",
+      target_id: publicClipId,
+      category: "other",
+      comment: "   ",
+    }),
+  });
+  expect(invalidComplaint.status).toBe(422);
+
+  const ownComplaint = await mockFetch("/api/complaints", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      target_type: "dub_session",
+      target_id: publicDubId,
+      category: "spam",
+    }),
+  });
+  expect(ownComplaint.status).toBe(403);
+
+  const adminList = await mockFetch("/api/admin/complaints");
+  expect(adminList.status).toBe(200);
+  const adminListBody = await adminList.json();
+  expectRequiredSchemaFields(adminListBody, "AdminComplaintListResponse");
+  expect(adminListBody).toMatchObject({ total: 1 });
+  expectRequiredSchemaFields(adminListBody.items[0], "AdminComplaintResponse");
+
+  const adminDetail = await mockFetch(
+    `/api/admin/complaints/${complaintBody.id}`,
+  );
+  expect(adminDetail.status).toBe(200);
+  expectRequiredSchemaFields(
+    await adminDetail.json(),
+    "AdminComplaintResponse",
+  );
+
+  const invalidClose = await mockFetch(
+    `/api/admin/complaints/${complaintBody.id}/close`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "open", reason: "x" }),
+    },
+  );
+  expect(invalidClose.status).toBe(422);
+
+  const closeComplaint = await mockFetch(
+    `/api/admin/complaints/${complaintBody.id}/close`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: "resolved",
+        reason: "Mock moderation decision",
+      }),
+    },
+  );
+  expect(closeComplaint.status).toBe(200);
+  expectRequiredSchemaFields(
+    await closeComplaint.json(),
+    "AdminComplaintResponse",
+  );
+
+  const closeAgain = await mockFetch(
+    `/api/admin/complaints/${complaintBody.id}/close`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: "rejected",
+        reason: "Mock moderation decision",
+      }),
+    },
+  );
+  expect(closeAgain.status).toBe(409);
+
+  const hideClip = await mockFetch(
+    `/api/admin/moderation/clip/${publicClipId}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        is_hidden: true,
+        reason: "Mock moderation action",
+      }),
+    },
+  );
+  expect(hideClip.status).toBe(200);
+  const hideBody = await hideClip.json();
+  expectRequiredSchemaFields(hideBody, "ModerationResponse");
+  expect(hideBody).toEqual({
+    target_type: "clip",
+    target_id: publicClipId,
+    is_hidden: true,
+  });
+  expect(await (await mockFetch("/api/clips")).json()).toMatchObject({
+    total: 0,
+  });
+  expect((await mockFetch(`/api/clips/${publicClipId}/details`)).status).toBe(
+    404,
+  );
+
+  const unhideClip = await mockFetch(
+    `/api/admin/moderation/clip/${publicClipId}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        is_hidden: false,
+        reason: "Mock moderation reversal",
+      }),
+    },
+  );
+  expect(unhideClip.status).toBe(200);
+  expect((await mockFetch(`/api/clips/${publicClipId}/details`)).status).toBe(
+    200,
+  );
+
+  const deletedDub = await mockFetch(`/api/dub-sessions/${publicDubId}`, {
+    method: "DELETE",
+  });
+  expect(deletedDub.status).toBe(204);
+
+  const deletedDubAgain = await mockFetch(`/api/dub-sessions/${publicDubId}`, {
+    method: "DELETE",
+  });
+  expect(deletedDubAgain.status).toBe(404);
+
+  const guestApi = createMockApi();
+  const guestAdmin = await guestApi("/api/admin/complaints");
+  expect(guestAdmin.status).toBe(401);
+  const guestDeleteDub = await guestApi(`/api/dub-sessions/${publicDubId}`, {
+    method: "DELETE",
+  });
+  expect(guestDeleteDub.status).toBe(401);
+
+  const regularApi = createMockApi();
+  const regular = await regularApi("/api/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: "regular-user",
+      email: "regular@example.test",
+      password: "test-password",
+    }),
+  });
+  expect(regular.status).toBe(201);
+  const forbiddenAdmin = await regularApi("/api/admin/complaints");
+  expect(forbiddenAdmin.status).toBe(403);
+  expect(forbiddenAdmin.headers.get("content-type")).toContain(
+    "application/problem+json",
+  );
+});

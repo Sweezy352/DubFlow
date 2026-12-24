@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -158,3 +159,62 @@ class UploadUrlResponse(BaseModel):
     clip: ClipStatusResponse | None
     upload: Annotated[SingleUploadInfo | MultipartUploadInfo, Field(discriminator="kind")] | None
     dedup_suggestion: DedupSuggestion | None
+
+
+class ClipSummary(BaseModel):
+    id: UUID
+    title: str
+    source_type: Literal["anime", "movie", "game"]
+    original_lang: Literal["ja", "en", "ru", "ko", "zh"]
+    target_lang: Literal["ru", "en"]
+    duration_ms: int | None
+    created_at: datetime
+
+
+class ClipLibraryResponse(BaseModel):
+    items: list[ClipSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class PublicDubSummary(BaseModel):
+    id: UUID
+    target_lang: Literal["ru", "en"]
+    selected_role: str | None
+    sync_mode: Literal["timed", "free"]
+    created_at: datetime
+    result_video_url: str | None
+
+
+class ClipDetailResponse(BaseModel):
+    id: UUID
+    title: str
+    status: Literal["uploading", "processing", "ready", "failed"]
+    duration_ms: int | None
+    error_message: str | None
+    source_type: Literal["anime", "movie", "game"]
+    original_lang: Literal["ja", "en", "ru", "ko", "zh"]
+    target_lang: Literal["ru", "en"]
+    is_public: bool
+    is_hidden: bool
+    created_at: datetime
+    video_url: str | None
+    thumbnail_url: str | None
+    public_dubs: list[PublicDubSummary]
+
+
+class ClipPublicationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_public: bool = Field(strict=True)
+
+
+class ClipPublicationResponse(BaseModel):
+    id: UUID
+    is_public: bool
+
+
+class ClipDeleteResponse(BaseModel):
+    id: UUID
+    outcome: Literal["deleted", "hidden"]

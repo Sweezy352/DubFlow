@@ -10,6 +10,7 @@
 | H-04 | 1 | ACCEPTED | ACCEPTED | T0.2: Ruff I001 (1 fixed), format (`2 files reformatted, 2 files left unchanged`), целевой `ruff check` — All checks passed; поведение не менялось. |
 | H-05 | 1 | ACCEPTED | ACCEPTED | Полный `make test` из корня прошёл: Ruff, pytest 16 passed (1 warning Starlette), Vitest 1 passed, Biome, TypeScript, Next build. Коммит не создавался. |
 | T1.1 | 1 | IMPLEMENTED | REVIEWED | Direct clip upload-url/complete/status, multipart flow, UTC quota, dedup visibility, migration 0002, OpenAPI/frontend mocks; review correction: client SHA-256 hint is no longer persisted as trusted `clips.sha256`. |
+| T1.2 | 1 | IMPLEMENTED | REVIEWED | F5 library/details/publication, safe owner deletion (dub/clip, S3 idempotency, retry, quota reservations), complaints/moderation/admin audit, `users.is_admin` CLI, migration 0003, OpenAPI/frontend contracts/mocks; review fix suppresses internal error text in public scene details. |
 
 ## Детальный блок
 
@@ -86,6 +87,94 @@
   ?? py-backend/tests/integration/test_clip_upload.py
   ```
 - **Проверка старых тестов:** существующие тесты не удалялись и не ослаблялись; `test_auth.py`, `test_database_schema.py`, `test_garage_s3.py`, `test_storage_service.py`, `test_celery_config.py`, `test_toolchain.py` и frontend `toolchain.test.ts` прошли в полном прогоне. `test_openapi_contract.py` и frontend `openapi-contract.test.ts` расширены под новые операции; `SPEC.md` и `0001_initial_schema.py` не изменялись.
+
+### T1.2, rev 1
+
+- **status:** IMPLEMENTED
+- **review:** REVIEWED
+- **Review correction:** public scene details previously returned `clips.error_message` unconditionally. A regression test populated a diagnostic on a public ready clip and failed before the fix; details now return `error_message` only to the clip owner. Owner diagnostics remain available, preserving the existing status behavior. After the correction, `tests/integration/test_t12_library.py` passed (`4 passed`, 1 existing Starlette/httpx warning), and a fresh `make test` passed: Ruff, 59 pytest (1 existing Starlette/httpx warning), 5 Vitest, Biome, TypeScript, and Next production build.
+- **Подтверждённые пользователем решения (complaint/admin):**
+  - Жалобы доступны только авторизованным пользователям и только на публичные `ready`, не скрытые и не удаляемые `clip` или `dub_session`; жалоба на собственный публичный объект — `403`, приватный/скрытый/неготовый/несуществующий объект даёт одинаковый `404`.
+  - Поля жалобы: `target_type`, `target_id`, `category` (`copyright`/`inappropriate`/`spam`/`other`), `comment` до 1000 символов (для `other` обязателен, пробельный отклоняется). Одна `open`-жалоба на заявителя и объект; повтор возвращает существующую (`200`) без нового расхода лимита; после закрытия можно подать новую. Заявитель не видит статус/историю и не отзывает жалобу. Статусы `open`/`resolved`/`rejected`; лимит 10 новых жалоб в час на пользователя; уведомлений и автоочистки нет.
+  - Администратор определяется только `users.is_admin`, назначается локальной CLI (не API): `python -m app.cli set-admin <email> --grant|--revoke`; отсутствие пользователя/неверный режим — ненулевой exit. Без флага — `403`, без аутентификации — `401`.
+  - Администратор может смотреть список/детали жалоб, скрывать/возвращать `clip` и `dub_session` (`is_hidden`), закрывать `open`-жалобу в `resolved`/`rejected`; причина обязательна. Удаления контента администратором нет. Скрытие отдельно от `is_public`, владелец не может его снять, действия обратимы, повторное no-op скрытие не создаёт новую audit-запись. `admin_audit_log` append-only (actor, timestamp, action, target, reason, old/new); автоочистки нет.
+- **Краткое резюме реализации:**
+  - Публичная библиотека `GET /api/clips`: только `is_public=true AND status='ready' AND is_hidden=false AND is_deleting=false`; фильтр `source_type`; `limit` по умолчанию 20, максимум 100, `offset >= 0`; порядок `created_at DESC, id DESC`; `total` считается по тем же видимым условиям; гостевой доступ разрешён; невалидные bounds/filter дают RFC 9457 `422`.
+  - Детали сцены `GET /api/clips/{clip_id}/details`: владелец видит свой клип в любом статусе (кроме `is_deleting=true`, который даёт `404`); остальные — только публичный `ready`, не скрытый и не удаляемый клип; иначе эквивалентный `404`. В ответе только необходимые поля и `public_dubs` из `is_public=true AND status='ready' AND is_hidden=false AND is_deleting=false`. Presigned GET TTL 3600 секунд; `object_key`/signed PUT не возвращаются; ссылки генерируются только после проверки доступа; ошибка хранилища при подписи — `503`.
+  - `GET /api/clips/{clip_id}` сохранён как прежний `ClipStatusResponse` с полями `id,title,status,duration_ms,error_message`; добавлены только проверки `is_hidden` для не-владельца и `is_deleting` для всех, чтобы сохранить T1.1 контракт без расширения существующей формы.
+  - Публикация `PUT /api/clips/{clip_id}/publication`: только владелец, auth+CSRF, строгий `{is_public: bool}`, разрешено менять в любом статусе, чужой/отсутствующий/удаляемый клип — эквивалентный `404`; ответ `{id,is_public}`. Каталог/детали по-прежнему показывают клип другим только в `ready`.
+  - Удаление дубля `DELETE /api/dub-sessions/{session_id}`: только `DubSession.user_id`, ответ `204`; `rendering` — `409`; удаляются result-видео (если есть), все `DubTake.audio_key` и строка сессии (takes каскадно); клип и остальные сессии сохраняются.
+  - Удаление клипа `DELETE /api/clips/{clip_id}`: только владелец; `processing` или любая сессия в `rendering` — `409`; при наличии чужих сессий клип только снимается с публикации (`is_public=false`) с ответом `{id,outcome:"hidden"}`, все строки/объекты сохраняются; без чужих сессий удаляются все известные S3-ключи клипа/сессий/takes (список из БД, дедупликация) и строки БД, ответ `{id,outcome:"deleted"}`.
+  - Двухшаговое удаление без outbox: транзакционно выставляется `is_deleting=true` (объект сразу исчезает из выдачи и не получает ссылок), затем идемпотентно удаляются S3-объекты (отсутствующие считаются удалёнными), затем БД-строки. Ошибка S3/БД возвращает RFC 9457 `503` без ложного успеха; повторный запрос продолжает очистку.
+  - Квота загрузок сохранена после физического удаления: новая таблица `clip_upload_reservations`; `upload-url` резервирует слот вместе с созданием клипа, учитывает резервирования и legacy-строки `clips` без резервирования; `clip_id` при удалении становится `NULL` по FK `SET NULL`, а `user_id`/`created_at` сохраняются.
+  - Жалобы: `POST /api/complaints` (`201` новая, `200` duplicate open), строгая валидация, privacy-safe receipt `{id,target_type,target_id,category,comment,created_at}`; rate limit 10 новых/час с `Retry-After`, дубли не расходуют квоту; строки жалоб не содержат FK на target_id и сохраняются после удаления объекта.
+  - Административные routes: `GET /api/admin/complaints`, `GET /api/admin/complaints/{complaint_id}`, `POST /api/admin/complaints/{complaint_id}/close`, `PUT /api/admin/moderation/{target_type}/{target_id}`; строгие схемы, `403` для не-админа, `409` при повторном закрытии; скрытие/возврат меняют только `is_hidden` и пишут audit при реальном изменении.
+  - Миграция `0003_library_moderation` (down_revision `0002_clip_upload_metadata`, upgrade/downgrade): `users.is_admin`; `clips.is_hidden/is_deleting`; `dub_sessions.is_hidden/is_deleting`; таблица `clip_upload_reservations` с FK/уникальностью/индексом и backfill из существующих `clips`; `complaints` с CHECK-ограничениями, индексами и частичным unique-индексом одной `open`-жалобы; `admin_audit_log` с CHECK-ограничениями и индексом. `0001` не изменялась; drift/round-trip проверены.
+  - OpenAPI: `make openapi` обновил `frontend/openapi.json`; frontend `contracts.ts`, `mocks/api.ts` и `openapi-contract.test.ts` расширены новыми types/routes/responses/errors; UI не добавлялся. Admin CLI — новый `app/cli.py`, зависимости/lock-файлы не менялись.
+- **Логи выполнения:**
+  1. Red-этап TDD (до реализации, командный выход `1`):
+     - команда: `set -e; set -a; . ./.env; set +a; sh scripts/infra.sh up; cd py-backend; uv run --locked pytest -q tests/integration/test_t12_library.py tests/integration/test_t12_deletion.py tests/integration/test_t12_complaints.py tests/integration/test_t12_admin.py tests/integration/test_database_schema.py tests/test_openapi_contract.py`
+     - результат: `22 failed, 5 passed, 1 warning, 1 error in 8.91s`
+     - причина: функционально отсутствовали новые schema/миграция/таблицы (`column "is_hidden" of relation "clips" does not exist`, `relation "complaints" does not exist`, `relation "clip_upload_reservations" does not exist`) и новые OpenAPI operations; один teardown error — `InFailedSqlTransaction` после падения вставки из-за отсутствующей колонки. Импортных/синтаксических ошибок не было; после реализации миграции и routes ошибки устранены.
+  2. Targeted backend после реализации (до обновления snapshot, `exit 0`):
+     - команда: `set -a; . ./.env; set +a; cd py-backend && uv run --locked pytest -q tests/integration/test_database_schema.py tests/test_openapi_contract.py tests/integration/test_t12_library.py tests/integration/test_t12_deletion.py tests/integration/test_t12_complaints.py tests/integration/test_t12_admin.py -k 'not committed_openapi_snapshot'`
+     - результат: `26 passed, 1 deselected, 1 warning in 15.57s`; warning — `StarletteDeprecationWarning` про `httpx` в TestClient.
+  3. OpenAPI:
+     - команда: `make openapi`
+     - результат: exit `0`; `frontend/openapi.json` перегенерирован и отформатирован Biome (`Fixed 1 file`).
+  4. Targeted frontend contract:
+     - команда: `cd frontend && npm test -- --run src/openapi-contract.test.ts` (с pinned Node из `scripts/ensure-node.sh`)
+     - результат: exit `0`, `1 passed` test file, `4 passed` tests; `npm run lint` — Biome `Checked 12 files`, без ошибок; `npm run typecheck` — `tsc --noEmit` прошёл. (Первый запуск нового теста выявил ошибку в самом тестовом ассерте — неожиданный `resolves` без `await`; исправлено, после чего тест прошёл.)
+  5. Полный прогон (перед запуском обновлён `PROGRESS.md`):
+     - команда: `make test`
+     - результат: exit `0`; Ruff — `All checks passed!`; pytest — `59 passed, 1 warning in 28.13s` (та же Starlette/httpx warning); Vitest — `2 passed` files, `5 passed` tests; Biome — `Checked 12 files ... No fixes applied.`; `tsc --noEmit` прошёл; Next production build успешно (`Compiled successfully`, статические страницы построены).
+     - slow/ML real-model tests не запускались: стандартная команда `make test` использует `pytest -m "not slow"`; hosted CI и браузерный UI не запускались.
+- **Проверенные результаты (библиотека, публикация, ссылки, удаление):**
+  - Библиотека: публичные `ready` клипы видны гостю/пользователям; private/uploading/processing/failed/hidden/deleting не попадают в items и total; фильтр `source_type`, границы `limit`/`offset`, дефолт/максимум и стабильный порядок `created_at DESC, id DESC` проверены на реальной PostgreSQL; невалидные параметры дают `422 application/problem+json`.
+  - Детали/видимость: владелец видит свои private/non-ready/hidden сцены; гость и другие пользователи — только public ready не скрытые; private/non-ready/hidden/deleting/unknown дают эквивалентный `404` Problem Details; внутренние `error_message` не раскрываются в публичной выдаче; в деталях только public ready dub summaries, private/non-ready/hidden/deleting dub не раскрываются.
+  - Presigned GET: ссылки на видео/миниатюру и public dub result реально открывают объекты в Garage; TTL строго 3600 секунд; у unauthorized/private/non-ready ресурсов ссылок нет; в ответах и логах нет `object_key`, source upload URL или секретов.
+  - Публикация: только владелец, auth и CSRF обязательны; чужой/несуществующий ID дают эквивалентный `404`; изменение `is_public` в любом статусе не показывает non-ready клип в каталоге; публикация/снятие обновляют выдачу/детали, не раскрывая private dubs; скрытый админом клип остаётся скрытым для других даже после публикации.
+  - Удаление дубля: owner-only, foreign/missing неразличимы как `404`, `rendering` — `409`; удаляются result/take объекты и строки takes/session, клип/сегменты/переводы/чужие сессии и их объекты сохраняются.
+  - Удаление клипа: `processing`/наличие rendering-сессии — `409`; при чужих сессиях возвращается `outcome:"hidden"` с `is_public=false`, все строки и S3-объекты всех пользователей сохраняются; без чужих сессий удаляются объекты source/video/audio/thumbnail/results/takes и строки DB с соблюдением FK; reservation остаётся с `clip_id=NULL`, слот квоты не освобождается.
+  - S3 failure/retry: при частичной ошибке удаления возвращается `503`, объекты удаляются идемпотентно, строка остаётся с `is_deleting=true`; после восстановления хранилища повторный запрос удаляет оставшиеся объекты/строки и возвращает успех; отсутствующие объекты (`404`/`NoSuchKey`) считаются удалёнными; чужие объекты не затрагиваются.
+  - Жалобы/админ: проверены auth/CSRF, валидация категорий/комментария/`other`, эквивалентный `404` для private/non-ready/hidden/deleting/unknown, `403` на свой публичный объект, duplicate open возвращает ту же запись `200`, отсутствие утечки reporter/status в receipt, rate limit 10/час и `Retry-After`, возможность новой жалобы после закрытия; admin CLI grant/revoke, `401/403` без прав, список/детали/пагинация/закрытие/повторное закрытие `409`, hide/unhide clip/dub, audit-записи и отсутствие дубля audit при no-op, отсутствие запрещённых полей утечки в admin-выдаче.
+- **Ограничения/известные вопросы:**
+  - Durable outbox не добавлялся по согласованному решению: при сбое между S3 и БД клиент получает `503` с `is_deleting=true`, повторный `DELETE` обязателен для завершения очистки; фонового cleanup-процесса для зависших `is_deleting` в рамках T1.2 нет.
+  - `complaints.target_id` намеренно без FK, чтобы жалобы сохранялись после удаления объекта; автоматической очистки жалоб/audit в MVP нет.
+  - `admin` назначается только локальной CLI; отдельного API/UI управления ролями нет. Complaint/audit содержат только синтетические тестовые данные; чувствительные тексты в отчёт не включались.
+  - Slow/ML real-model тесты не запускались; hosted GitHub Actions и UI-браузерный сценарий не проверялись (UI вне scope).
+  - Коммит и push не выполнялись.
+- **Файлы (`git status --short --untracked-files=all`):**
+  ```text
+   M HANDOFF_TO_OPENCODE.md   # pre-existing modification, not changed by T1.2
+   M OPENCODE_REPORT.md       # this report + index
+   M PROGRESS.md
+   M SPEC.md                  # confirmed F5/complaint/admin decisions, edited with explicit permission
+   M frontend/openapi.json
+   M frontend/src/api/contracts.ts
+   M frontend/src/mocks/api.ts
+   M frontend/src/openapi-contract.test.ts
+   M py-backend/app/api/auth.py
+   M py-backend/app/api/clips.py
+   M py-backend/app/main.py
+   M py-backend/app/models.py
+   M py-backend/app/schemas/clips.py
+   M py-backend/tests/integration/test_database_schema.py
+   M py-backend/tests/test_openapi_contract.py
+  ?? py-backend/alembic/versions/0003_library_moderation.py
+  ?? py-backend/app/api/admin.py
+  ?? py-backend/app/api/complaints.py
+  ?? py-backend/app/api/dub_sessions.py
+  ?? py-backend/app/cli.py
+  ?? py-backend/app/schemas/complaints.py
+  ?? py-backend/app/services/deletion.py
+  ?? py-backend/tests/integration/t12_helpers.py
+  ?? py-backend/tests/integration/test_t12_admin.py
+  ?? py-backend/tests/integration/test_t12_complaints.py
+  ?? py-backend/tests/integration/test_t12_deletion.py
+  ?? py-backend/tests/integration/test_t12_library.py
+  ```
+- **Проверка старых тестов:** существующие `test_auth.py` (7), `test_clip_upload.py` (13), `test_database_schema.py` (7), `test_garage_s3.py` (3), `test_storage_service.py` (5), `test_celery_config.py`, `test_toolchain.py`, frontend `toolchain.test.ts` и прежние OpenAPI/frontend contract проверки прошли в полном `make test`; тесты T1.1 не ослаблялись и не удалялись, `GET /api/clips/{clip_id}` сохранил прежние поля/видимость. `001_initial_schema.py` не изменялась; `SPEC.md` обновлён только по подтверждённым пользователем решениям с его разрешения.
 
 ### H-01, rev 1
 
