@@ -44,6 +44,81 @@
         "title": "ClipStatusResponse",
         "type": "object"
       },
+      "CompleteClipRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CompletePart"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "upload_id": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Id"
+          }
+        },
+        "title": "CompleteClipRequest",
+        "type": "object"
+      },
+      "CompletePart": {
+        "additionalProperties": false,
+        "properties": {
+          "etag": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Etag",
+            "type": "string"
+          },
+          "part_number": {
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Part Number",
+            "type": "integer"
+          }
+        },
+        "required": ["part_number", "etag"],
+        "title": "CompletePart",
+        "type": "object"
+      },
+      "DedupSuggestion": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "ready",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": ["id", "title", "status"],
+        "title": "DedupSuggestion",
+        "type": "object"
+      },
       "HealthResponse": {
         "properties": {
           "status": {
@@ -74,6 +149,68 @@
         },
         "required": ["email", "password"],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "MultipartPartUrl": {
+        "properties": {
+          "part_number": {
+            "title": "Part Number",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": ["part_number", "url"],
+        "title": "MultipartPartUrl",
+        "type": "object"
+      },
+      "MultipartUploadInfo": {
+        "properties": {
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "multipart",
+            "title": "Kind",
+            "type": "string"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "part_size": {
+            "title": "Part Size",
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/MultipartPartUrl"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "upload_id": {
+            "title": "Upload Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "upload_id",
+          "content_type",
+          "part_size",
+          "part_count",
+          "parts",
+          "expires_in"
+        ],
+        "title": "MultipartUploadInfo",
         "type": "object"
       },
       "ProblemDetails": {
@@ -128,6 +265,153 @@
         },
         "required": ["username", "email", "password"],
         "title": "RegisterRequest",
+        "type": "object"
+      },
+      "SingleUploadInfo": {
+        "properties": {
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "single",
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "url", "content_type", "expires_in"],
+        "title": "SingleUploadInfo",
+        "type": "object"
+      },
+      "UploadUrlRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content_type": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Content Type",
+            "type": "string"
+          },
+          "file_size": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1073741824.0,
+            "title": "File Size",
+            "type": "integer"
+          },
+          "filename": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "force_upload": {
+            "default": false,
+            "title": "Force Upload",
+            "type": "boolean"
+          },
+          "is_public": {
+            "title": "Is Public",
+            "type": "boolean"
+          },
+          "original_lang": {
+            "enum": ["ja", "en", "ru", "ko", "zh"],
+            "title": "Original Lang",
+            "type": "string"
+          },
+          "sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Sha256",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": ["anime", "movie", "game"],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "target_lang": {
+            "enum": ["ru", "en"],
+            "title": "Target Lang",
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "content_type",
+          "file_size",
+          "sha256",
+          "title",
+          "source_type",
+          "original_lang",
+          "target_lang",
+          "is_public"
+        ],
+        "title": "UploadUrlRequest",
+        "type": "object"
+      },
+      "UploadUrlResponse": {
+        "properties": {
+          "clip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClipStatusResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dedup_suggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DedupSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upload": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "multipart": "#/components/schemas/MultipartUploadInfo",
+                    "single": "#/components/schemas/SingleUploadInfo"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SingleUploadInfo"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MultipartUploadInfo"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload"
+          }
+        },
+        "required": ["clip", "upload", "dedup_suggestion"],
+        "title": "UploadUrlResponse",
         "type": "object"
       },
       "UserResponse": {
@@ -361,6 +645,108 @@
         "tags": ["auth"]
       }
     },
+    "/api/clips/upload-url": {
+      "post": {
+        "operationId": "upload_url_api_clips_upload_url_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadUrlResponse"
+                }
+              }
+            },
+            "description": "A visible ready clip with the same hash is suggested; no upload reservation is created."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadUrlResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next UTC day when upload quota resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessTokenCookie": []
+          }
+        ],
+        "summary": "Upload Url",
+        "tags": ["clips"]
+      }
+    },
     "/api/clips/{clip_id}": {
       "get": {
         "operationId": "get_clip_api_clips__clip_id__get",
@@ -425,6 +811,119 @@
           {}
         ],
         "summary": "Get Clip",
+        "tags": ["clips"]
+      }
+    },
+    "/api/clips/{clip_id}/complete": {
+      "post": {
+        "operationId": "complete_clip_api_clips__clip_id__complete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clip_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Clip Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CompleteClipRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClipStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessTokenCookie": []
+          }
+        ],
+        "summary": "Complete Clip",
         "tags": ["clips"]
       }
     },

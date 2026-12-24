@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID as UUIDValue
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -59,6 +60,11 @@ class Clip(Base):
         CheckConstraint(
             "duration_ms IS NULL OR duration_ms > 0", name="ck_clips_duration_positive"
         ),
+        CheckConstraint(
+            "source_size_bytes IS NULL OR "
+            "(source_size_bytes > 0 AND source_size_bytes <= 1073741824)",
+            name="ck_clips_source_size_valid",
+        ),
         Index(
             "ix_clips_author_created",
             "author_id",
@@ -99,6 +105,8 @@ class Clip(Base):
     is_public: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     sha256: Mapped[str | None] = mapped_column(String(64))
     source_key: Mapped[str] = mapped_column(Text, nullable=False)
+    source_content_type: Mapped[str | None] = mapped_column(Text)
+    source_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     video_key: Mapped[str | None] = mapped_column(Text)
     background_audio_key: Mapped[str | None] = mapped_column(Text)
     vocals_audio_key: Mapped[str | None] = mapped_column(Text)

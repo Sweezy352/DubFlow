@@ -11,6 +11,8 @@ EXPECTED_OPERATIONS = {
     ("/api/auth/login", "post"): "login_api_auth_login_post",
     ("/api/auth/me", "get"): "me_api_auth_me_get",
     ("/api/clips/{clip_id}", "get"): "get_clip_api_clips__clip_id__get",
+    ("/api/clips/upload-url", "post"): "upload_url_api_clips_upload_url_post",
+    ("/api/clips/{clip_id}/complete", "post"): "complete_clip_api_clips__clip_id__complete_post",
 }
 
 
@@ -69,6 +71,48 @@ def test_openapi_describes_cookie_auth_and_endpoint_contracts():
     clip = paths["/api/clips/{clip_id}"]["get"]
     assert clip["security"] == [{"accessTokenCookie": []}, {}]
     assert clip["parameters"][0]["schema"]["format"] == "uuid"
+
+    upload_url = paths["/api/clips/upload-url"]["post"]
+    assert upload_url["security"] == [{"accessTokenCookie": []}]
+    assert upload_url["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/UploadUrlRequest"
+    }
+    assert upload_url["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/UploadUrlResponse"
+    }
+    assert upload_url["responses"]["201"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/UploadUrlResponse"
+    }
+    assert "Retry-After" in upload_url["responses"]["429"]["headers"]
+
+    complete = paths["/api/clips/{clip_id}/complete"]["post"]
+    assert complete["security"] == [{"accessTokenCookie": []}]
+    assert complete["parameters"][0]["schema"]["format"] == "uuid"
+    complete_request_schema = complete["requestBody"]["content"]["application/json"]["schema"]
+    assert {"$ref": "#/components/schemas/CompleteClipRequest"} in complete_request_schema["anyOf"]
+    assert complete["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ClipStatusResponse"
+    }
+
+    schemas = schema["components"]["schemas"]
+    assert schemas["UploadUrlRequest"]["additionalProperties"] is False
+    assert schemas["CompleteClipRequest"]["additionalProperties"] is False
+    assert schemas["CompletePart"]["required"] == ["part_number", "etag"]
+    assert set(schemas["SingleUploadInfo"]["required"]) == {
+        "kind",
+        "url",
+        "content_type",
+        "expires_in",
+    }
+    assert set(schemas["MultipartUploadInfo"]["required"]) == {
+        "kind",
+        "upload_id",
+        "content_type",
+        "part_size",
+        "part_count",
+        "parts",
+        "expires_in",
+    }
 
 
 def test_committed_openapi_snapshot_matches_the_application_schema():
