@@ -8,12 +8,18 @@ from sqlalchemy.orm import Session
 from app.api.auth import get_optional_user
 from app.db import get_db
 from app.models import Clip, User
+from app.problems import problem_responses
 from app.schemas.auth import ClipStatusResponse
 
 router = APIRouter(prefix="/api/clips", tags=["clips"])
 
 
-@router.get("/{clip_id}", response_model=ClipStatusResponse)
+@router.get(
+    "/{clip_id}",
+    response_model=ClipStatusResponse,
+    responses=problem_responses(401, 404, 422),
+    openapi_extra={"security": [{"accessTokenCookie": []}, {}]},
+)
 def get_clip(
     clip_id: UUID,
     session: Annotated[Session, Depends(get_db)],

@@ -5,15 +5,18 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.auth import router as auth_router
 from app.api.clips import router as clips_router
 from app.problems import (
+    ProblemDetails,
     http_exception_handler,
     problem_response,
     validation_exception_handler,
 )
+from app.schemas.auth import HealthResponse
 from app.security import (
     ACCESS_COOKIE_NAME,
     CSRF_COOKIE_NAME,
@@ -38,6 +41,31 @@ app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.include_router(auth_router)
 app.include_router(clips_router)
+
+
+def custom_openapi():
+    if app.openapi_schema is not None:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        routes=app.routes,
+    )
+    schema["components"]["schemas"]["ProblemDetails"] = ProblemDetails.model_json_schema(
+        ref_template="#/components/schemas/{model}"
+    )
+    schema["components"]["securitySchemes"] = {
+        "accessTokenCookie": {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": ACCESS_COOKIE_NAME,
+        }
+    }
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = custom_openapi
 
 
 @app.middleware("http")
@@ -75,6 +103,6 @@ app.add_middleware(
 )
 
 
-@app.get("/health")
+@app.get("/health", response_model=HealthResponse)
 def health():
     return {"status": "ok"}

@@ -26,6 +26,10 @@ the local dependencies and load `.env`. The default Celery task limits are a
 300-second soft limit and a 330-second hard limit. Model-specific limits are
 defined with the ML pipeline tasks.
 
+The current API OpenAPI snapshot is `frontend/openapi.json`. After installing
+the backend and frontend dependencies, run `make openapi` to refresh it.
+Contract tests fail if the snapshot no longer matches FastAPI's routes.
+
 The backend environment is pinned to Python 3.14.11 using `uv.lock`; the
 frontend runtime is pinned to Node.js 26 LTS using `.nvmrc`, with exact npm
 dependencies in `package-lock.json`, Vitest for tests, and Biome 2.6.12 for

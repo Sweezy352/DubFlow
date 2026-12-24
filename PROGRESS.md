@@ -1,7 +1,13 @@
 # DubFlow — ход разработки
 
 ## 1. Текущая задача и статус
-- T0.3 (auth и базовые права) реализована; целевые auth tests и полный `make test` прошли. Коммит не выполнялся.
+- T0.4 завершена: OpenAPI snapshot охватывает текущие endpoints `/health`, auth register/login/me и `GET /api/clips/{clip_id}`; будущие маршруты будут добавляться вместе с задачами.
+- `OPENCODE_REPORT.md` проверен перед задачей; H-01–H-05 ACCEPTED, открытых handoff по T0.4 нет.
+- Добавлены ProblemDetails/problem+json response docs, cookie auth scheme, Set-Cookie и Retry-After headers, typed health schema, экспорт OpenAPI и snapshot drift test.
+- Добавлены frontend API types и in-memory mock fetch для health, auth и clip status, включая error/private visibility responses; frontend test сверяет mock body required fields с OpenAPI snapshot.
+- Красный TDD этап зафиксировал отсутствие ProblemDetails/security schemes, OpenAPI snapshot и frontend mock module; падения были функциональными.
+- Targeted проверки прошли: backend OpenAPI suite — 4 passed; frontend mock tests — 2 passed; Ruff, Biome, TypeScript прошли.
+- Финальный `make test` прошёл: Ruff, pytest 27 passed (1 известное предупреждение Starlette/httpx), Vitest 3 passed, Biome, TypeScript и Next production build прошли.
 - Перед началом T0.3 `git status --short` показал только изменение `PROGRESS.md`; изменения T0.1/T0.2 уже находятся в HEAD.
 - Пользователь подтвердил login rate limit: 5 неудачных попыток за 15 минут на IP и email.
 - Добавлены integration tests для регистрации, Argon2id-хэша, cookie/JWT/CSRF, `/me`, ошибок RFC 9457, конфликтов регистрации и ограничения входа.
@@ -45,7 +51,7 @@
 - Коммит не создавался.
 
 ## 2. Следующий шаг
-- Ожидать подтверждения пользователя; до него не коммитить и не начинать T0.4.
+- Ожидать следующего указания; не коммитить.
 
 ## 3. Выполненные задачи и подзадачи PLAN.md
 - T0.0: каркас инфраструктуры, lock-файлы, CI, короткие собственные тестовые медиа, браузерный CORS и S3 smoke-тесты завершены.
@@ -55,6 +61,7 @@
 - T0.1: DDL migration, SQLAlchemy models, Alembic environment и lock обновлены; целевой suite покрывает upgrade/downgrade/re-upgrade, not-null/defaults, enum/time/range checks, unique/FK, принадлежность сегмента клипу сессии и правила удаления.
 - Полный workflow T0.1 после H-02/H-03 прошёл. В T0.2 тест-first красный прогон выявил отсутствие сервисов; после реализации целевой suite прошёл 7 тестов. Полный `make test` T0.2 после H-04/H-05 прошёл: 16 passed.
 - T0.3: регистрация/вход, Argon2id, JWT HttpOnly cookie, CSRF, RFC 9457, rate limit на Redis, `/me` и выдача статуса клипа только владельцу либо для публичного готового клипа; 7 auth integration tests и полный `make test` прошли.
+- T0.4: OpenAPI contracts for current endpoints, pinned JSON snapshot at `frontend/openapi.json`, snapshot drift tests, and executable frontend mock API.
 - Красный этап TDD подтверждён: новый модуль собрал 4 теста, все 4 остановились в setup на `alembic.util.exc.CommandError: No 'script_location' key found in configuration.` Это ожидаемая причина — в backend пока отсутствуют `alembic.ini`/migration environment.
 - После красного прогона добавлены согласованные описания схемы в SPEC, SQLAlchemy-модели, Alembic-конфигурация/environment и первая обратимая миграция. SQLAlchemy закреплён прямой зависимостью, `uv.lock` обновлён; зелёный тест не запускался.
 - Целевой зелёный прогон на PostgreSQL: новый модуль — 4 passed, включая upgrade/downgrade/re-upgrade, DB checks/unique/FK/ON DELETE и отсутствие drift между миграцией и SQLAlchemy metadata.
@@ -80,6 +87,9 @@
 - `py-backend/app/main.py` — FastAPI skeleton, S3 CORS startup и health route.
 - `py-backend/tests/test_celery_config.py`, `py-backend/tests/integration/test_storage_service.py` — timeout/retry settings, Garage operations, CORS, HEAD, API health и Redis enqueue.
 - `py-backend/app/db.py`, `app/security.py`, `app/problems.py`, `app/schemas/auth.py`, `app/api/auth.py`, `app/api/clips.py` — SQLAlchemy sessions, JWT/Argon2id auth, signed double-submit CSRF, RFC 9457, owner/public clip visibility.
+- T0.4 changes: `py-backend/app/problems.py`, `app/api/auth.py`, `app/api/clips.py`, `app/main.py`, `app/schemas/auth.py` describe ProblemDetails/errors, auth security/headers and health schema.
+- `py-backend/scripts/export_openapi.py`, `py-backend/tests/test_openapi_contract.py`, `frontend/openapi.json`, `frontend/src/api/contracts.ts`, `frontend/src/mocks/api.ts`, `frontend/src/openapi-contract.test.ts` — snapshot export/drift verification, frontend types, mock API and contract tests.
+- `Makefile`, `README.md` — `make openapi` export target and snapshot update instructions.
 - `py-backend/tests/integration/test_auth.py` — T0.3 registration/login/CSRF/rate-limit/problem-details/private access integration tests.
 - `py-backend/pyproject.toml`, `py-backend/uv.lock` — зафиксированы pwdlib/Argon2, PyJWT и redis-py.
 - `.env.example`, `scripts/bootstrap_env.py` — пустой reference для JWT secret; случайный секрет генерируется только в локальный `.env`, secure-cookie config выставлен для локального HTTP.
@@ -121,6 +131,7 @@
 - После добавления Redis visibility config полный `make test` прошёл: pytest 16 passed и весь frontend test/lint/typecheck/build успешен; slow/ML real-model tests не запускались.
 - T0.3 targeted команда `cd py-backend && uv run --locked pytest tests/integration/test_auth.py -q` прошла: 7 passed, 1 известное Starlette/httpx предупреждение. Ruff check/format и `uv lock --check` прошли.
 - Последний полный `make test` после bootstrap edge-case fix: Ruff — All checks passed; pytest — 23 passed (1 предупреждение Starlette/httpx); Vitest — 1 passed; Biome, TypeScript и Next production build прошли. ML real-model tests не запускались.
+- Последний полный прогон после T0.4: Ruff — All checks passed; pytest — 27 passed (1 Starlette/httpx warning); Vitest — 3 passed; Biome, TypeScript, Next build прошли. ML real-model tests не запускались.
 - В fresh clean snapshot автоматически создан `.env` (mode 600); полный `make test` прошёл. GitHub Secret Scanning предварительно не обнаруживал секретов в `.env.example` и скриптах; перед коммитом выполняется финальный staged review.
 - Сырой снимок HTTP-ответов Garage 2.6.0 (заголовки показаны как пары name/value):
   - Origin `http://localhost:3000`: OPTIONS `200`, `Access-Control-Allow-Origin: http://localhost:3000`, methods `GET, PUT, HEAD`, headers `*`, expose `ETag`; GET `200`, HEAD `200`, PUT `200`, все три имеют ACAO `http://localhost:3000` и expose `ETag`.
@@ -134,6 +145,8 @@
 - CORS пункты 1–3 прошли локально: denied OPTIONS 403, обычные чужие GET/HEAD/PUT без ACAO, browser разрешённого и чужого Origin дал ожидаемые результаты.
 - T0.2 проверена полным прогоном после visibility update; H-04/H-05 приняты.
 - T0.3 auth не проверялась отдельным headless-браузерным E2E; API cookie/CSRF/CORS behavior проверен integration-тестами. Hosted GitHub Actions run не запускался.
+- OpenAPI snapshot описывает только реально реализованные на текущем этапе routes; будущие F1/F5/F6/F7 endpoints не реализованы и поэтому пока не включены.
+- Frontend mock API проверен Vitest/TypeScript, но браузерное UI пока не подключает его как service worker или замену `fetch`; его можно напрямую инжектировать как fetch mock.
 
 ## 9. Открытые вопросы
 - До этапа T2.4 спросить провайдера LLM.
